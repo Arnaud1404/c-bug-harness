@@ -1,5 +1,6 @@
 """One way to run a command in the analyser image: repository read-only at
-/src, the program's workspace at /work, no network."""
+/src, the program's workspace at /work, no network. Model tool calls also
+get a memory and process cap."""
 
 from __future__ import annotations
 
@@ -9,10 +10,13 @@ from pathlib import Path
 
 IMAGE = os.environ.get("ANALYZERS_IMAGE", "c-bug-harness-analyzers")
 REPO = Path(__file__).resolve().parent.parent
+# The model picks the inputs of untrusted C. ASan reserves its shadow memory
+# without touching it, so the cap applies to what the program really uses.
+TOOL_LIMITS = ["--memory", "2g", "--pids-limit", "256"]
 
 
-def command(workdir: Path, argv: list[str]) -> list[str]:
-    cmd = ["docker", "run", "--rm", "--network", "none",
+def command(workdir: Path, argv: list[str], limits: list[str] | None = None) -> list[str]:
+    cmd = ["docker", "run", "--rm", "--network", "none", *(limits or []),
            "-v", f"{REPO}:/src:ro", "-v", f"{workdir.resolve()}:/work"]
     # Docker Desktop maps file ownership itself; on Linux the files must stay ours.
     if hasattr(os, "getuid"):
@@ -27,7 +31,7 @@ def run(workdir: Path, argv: list[str]) -> int:
 def capture(workdir: Path, argv: list[str], timeout: int) -> tuple[int, str]:
     """Exit code and merged output, cut to 4000 characters for the model."""
     try:
-        done = subprocess.run(command(workdir, argv), capture_output=True, text=True,
+        done = subprocess.run(command(workdir, argv, TOOL_LIMITS), capture_output=True, text=True,
                               errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout} s"

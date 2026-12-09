@@ -5,13 +5,14 @@ verifier/checker rounds of the pipeline."""
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from harness import castle, loop, pipeline, run, score
+from harness import castle, docker, loop, pipeline, run, score
 from harness.normalize import infer as parse_infer
 from harness.normalize import normalize
 from harness.tools import make_tools
@@ -127,6 +128,21 @@ def test_run_input_rejects_non_list_args(tmp_path):
     (tmp_path / "prog").write_text("", encoding="utf-8")
     tools = make_tools(tmp_path, {"name": "prog.c", "compile": "gcc prog.c -o prog"})
     assert tools["run_input"][1]("AAAA", "") == "error: args must be a list of strings"
+
+
+def test_only_model_tool_containers_get_the_memory_and_process_cap(monkeypatch, tmp_path):
+    argvs = []
+
+    def fake_run(argv, **kwargs):
+        argvs.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    docker.capture(tmp_path, ["true"], timeout=1)
+    docker.run(tmp_path, ["true"])
+    assert argvs[0][:5] == ["docker", "run", "--rm", "--network", "none"]
+    assert "--memory" in argvs[0] and "--pids-limit" in argvs[0]
+    assert "--memory" not in argvs[1]
 
 
 def test_select_per_cwe_stratifies_clean_programs():
