@@ -54,10 +54,11 @@ def load_agent(name: str) -> dict:
     agent = {"prompt": prompt.strip(), "tools": [], "max_turns": 1}
     for raw in header.strip().splitlines():
         key, value = raw.split(":", 1)
+        key = key.strip()
         # A typo such as "max_turn" would otherwise leave the default of 1 turn.
-        if key.strip() not in ("name", "tools", "max_turns"):
-            raise ValueError(f"{name}.md: unknown header key {key.strip()!r}")
-        agent[key.strip()] = value.strip()
+        if key not in ("name", "tools", "max_turns"):
+            raise ValueError(f"{name}.md: unknown header key {key!r}")
+        agent[key] = value.strip()
     if isinstance(agent["tools"], str):
         tools_list = []
         for t in agent["tools"].split(","):
@@ -155,15 +156,16 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
                 arguments = json.loads(fn.get("arguments") or "{}") if tool else None
             except (json.JSONDecodeError, TypeError):
                 arguments = None
+            key = json.dumps([tool, arguments], sort_keys=True)
             if index >= MAX_CALLS_PER_TURN:
                 output = f"error: at most {MAX_CALLS_PER_TURN} tool calls per turn, this one was not run"
             elif tool not in agent["tools"] or not isinstance(arguments, dict):
                 output = f"error: no tool {tool} with those arguments"
-            elif json.dumps([tool, arguments], sort_keys=True) in done:
+            elif key in done:
                 # Small models loop on one call; a rerun would spend a container and a turn for the same output.
                 output = "error: same call as an earlier one, its output is above; change the input or answer"
             else:
-                done.add(json.dumps([tool, arguments], sort_keys=True))
+                done.add(key)
                 try:
                     output = tools[tool][1](**arguments)
                 except (TypeError, ValueError) as exc:
