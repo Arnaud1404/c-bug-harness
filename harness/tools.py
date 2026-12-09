@@ -42,7 +42,8 @@ def make_tools(workdir: Path, test: dict) -> dict[str, tuple[dict, Callable[...,
     binary = test["name"].removesuffix(".c")
 
     def build_san() -> str:
-        argv = ["sh", "-c", f'cd /work && {test["compile"]} {SANITIZE}']
+        # The inner timeout stops the container itself; the outer one only kills the docker client.
+        argv = ["sh", "-c", f'cd /work && timeout 90 {test["compile"]} {SANITIZE}']
         code, out = docker.capture(workdir, argv, timeout=120)
         return f"exit {code}\n{out}"
 

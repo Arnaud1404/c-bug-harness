@@ -148,6 +148,17 @@ def test_only_model_tool_containers_get_the_memory_and_process_cap(monkeypatch, 
     assert "--memory" not in argvs[1]
 
 
+def test_build_and_run_stop_inside_the_container(monkeypatch, tmp_path):
+    scripts = []
+    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: scripts.append(argv[2]) or (0, ""))
+    (tmp_path / "prog").write_text("", encoding="utf-8")
+    tools = make_tools(tmp_path, {"name": "prog.c", "compile": "gcc prog.c -o prog"})
+    tools["build_san"][1]()
+    tools["run_input"][1]([], "")
+    for script in scripts:
+        assert "timeout " in script
+
+
 def test_select_per_cwe_stratifies_clean_programs():
     tests = []
     for cwe in (125, 190, 416, 476, 787):
