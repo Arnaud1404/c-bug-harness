@@ -52,6 +52,9 @@ def invalid_count(records: list[dict]) -> int:
                 total += 1
             continue
         if "answer" not in record:
+            for call in record.get("trace", []):
+                if call.get("error"):
+                    total += 1
             continue
         # castle.parse_llm_report reads no JSON list as no finding; for the model it is an invalid answer.
         match = castle.JSON_BLOCK.search(record["answer"])

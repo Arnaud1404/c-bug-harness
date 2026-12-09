@@ -459,8 +459,9 @@ def test_llm_answer_without_a_json_list_counts_as_invalid():
                {"answer": "```json\n{\"line\": 4}\n```", "trace": [{}]},
                {"answer": "", "trace": [{"error": "HTTP 400"}]},
                {"answer": "```json\n[]\n```", "trace": [{}]},
-               {"findings": [], "trace": []}]
-    assert score.invalid_count(records) == 3
+               {"findings": [], "trace": []},
+               {"findings": [], "trace": [{"error": "HTTP 500"}]}]
+    assert score.invalid_count(records) == 4
 
 
 def test_score_row_includes_precision_ci_invalid_and_split_tokens():
