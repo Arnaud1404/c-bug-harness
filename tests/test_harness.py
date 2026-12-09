@@ -258,6 +258,21 @@ def test_loop_answers_every_bad_tool_call_with_an_error(server):
     assert ids == ["c1", "c2", "c3", "c4"]
 
 
+def test_loop_runs_at_most_the_per_turn_cap_of_tool_calls(server):
+    calls = []
+    for i in range(loop.MAX_CALLS_PER_TURN + 2):
+        calls.append({"id": f"c{i}", "type": "function",
+                      "function": {"name": "run_input", "arguments": json.dumps({"args": [str(i)], "stdin": ""})}})
+    server.replies = [reply(calls=calls), reply('{"verdict": "refuted"}')]
+    ran = []
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, lambda args, stdin: ran.append(args) or "exit 0")}
+    loop.run_agent("verifier", "task", tools, [])
+    assert len(ran) == loop.MAX_CALLS_PER_TURN
+    tool_replies = server.seen[1]["messages"][-len(calls):]
+    assert tool_replies[-1]["content"].startswith("error: at most")
+
+
 def test_last_turn_offers_no_tools_and_keeps_tool_role_order(server):
     call = {"id": "c", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
     max_turns = loop.load_agent("verifier")["max_turns"]

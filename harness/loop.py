@@ -24,6 +24,8 @@ from pathlib import Path
 URL = os.environ.get("HARNESS_URL", "http://127.0.0.1:8080") + "/v1/chat/completions"
 AGENTS = Path(__file__).resolve().parent.parent / "agents"
 MAX_TOKENS = 8192
+# max_turns bounds the turns, this bounds the containers one turn can start.
+MAX_CALLS_PER_TURN = 3
 FENCED_BLOCK = re.compile(r"```(?:json)?\s*([\s\S]*?)```")
 
 
@@ -144,7 +146,7 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
         if not calls or last:
             return message.get("content") or ""
         messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
-        for call in calls:
+        for index, call in enumerate(calls):
             # Model output is untrusted: every call gets one tool reply, and a bad call gets an error, never a crash.
             fn = call.get("function")
             tool = fn.get("name") if isinstance(fn, dict) else None
@@ -152,7 +154,9 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
                 arguments = json.loads(fn.get("arguments") or "{}") if tool else None
             except (json.JSONDecodeError, TypeError):
                 arguments = None
-            if tool not in agent["tools"] or not isinstance(arguments, dict):
+            if index >= MAX_CALLS_PER_TURN:
+                output = f"error: at most {MAX_CALLS_PER_TURN} tool calls per turn, this one was not run"
+            elif tool not in agent["tools"] or not isinstance(arguments, dict):
                 output = f"error: no tool {tool} with those arguments"
             else:
                 try:
