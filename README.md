@@ -23,7 +23,7 @@ flowchart LR
     end
 ```
 
-Each agent is one file in `agents/`: a header giving its tools and turn limit, then its prompt. `harness/pipeline.py` chains the agents, and `harness/loop.py` runs one agent against the model server. The model never runs anything itself. The harness runs the tool and sends the real output back to the model. The loop enforces its rules in code: at most 3 tool calls per turn, no rerun of an identical call, an error reply for a malformed call, and a 2 GB memory and 256-process cap on each tool container.
+Each agent is one file in `agents/`: a header giving its tools and turn limit, then its prompt. `harness/pipeline.py` chains the agents, and `harness/loop.py` runs one agent against the model server. The model never runs anything itself. The harness runs the tool and sends the real output back to the model. The loop enforces its rules in code: at most 3 tool calls run per turn, no rerun of an identical call that already gave real output, an error reply for a malformed call, and a 2 GB memory (swap included) and 256-process cap on each tool container.
 
 ## Layout
 
@@ -55,7 +55,7 @@ python -m harness.score
 python scripts/check_proposal.py
 ```
 
-`--per-cwe 1` selects a stratified 25-program pilot (one per CWE, 15 vulnerable and 10 clean). Omit `--temperature` to compare `llama-server` defaults against `--temperature 0`. Infer findings are split by checker (`infer-pulse`, `infer-starvation`), with `infer-liveness` (`DEAD_STORE`) counted separately.
+`--per-cwe 1` selects a stratified 25-program pilot (one per CWE, 15 vulnerable and 10 clean). Omit `--temperature` to compare `llama-server` defaults against `--temperature 0`. Infer findings are split by checker (`infer-pulse`, `infer-starvation`), with `infer-liveness` (`DEAD_STORE`) counted separately. The triage stage is scored after the harness drops bugs on a line outside the program or on a line already kept.
 
 On Git Bash for Windows, prefix the Python commands with `MSYS_NO_PATHCONV=1` so Docker receives the mount paths unchanged.
 
