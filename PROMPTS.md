@@ -18,3 +18,7 @@ These are the prompts that shaped this repository, taken from the Claude Code se
 
 - "Check numerics, implement strict rules about the agentic loop, make sure everything is OK", with the smallest change that does the job. Claude Code moved the loop's conventions into code with a test each: header check, 3 tool calls per turn, no rerun of an identical call, error replies for malformed calls, memory and process caps on tool containers, triage lines bounded to the program and one bug per line. The same pass found that unparsed answers of the model-alone condition were not counted as invalid, and fixed it. A code review then found holes in these rules, fixed in the same branch.
 - "Remove dates entirely." Dates were taken out of the proposal and the docs. Commit dates stay in the git history.
+
+## Spec check and cleanup
+
+- "Check c bug harness, make sure it follows Fleury's spec, strip all unnecessary code, make the TLDR the README, include a CASTLE-style diagram in it." Against the whiteboard, the writer's report was only kept in the run JSON, so the harness now writes `REPORT.md`. Claude Code removed the unused Antigravity smoke test and the unused per-CWE counts above 1, and merged the two copies of the model call code. The one-page summary became the README, with a Mermaid diagram laid out like the CASTLE framework figure.
