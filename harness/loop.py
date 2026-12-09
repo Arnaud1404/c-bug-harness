@@ -114,6 +114,7 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
     for tool in agent["tools"]:
         specs.append({"type": "function", "function": tools[tool][0]})
     messages: list[dict] = [{"role": "system", "content": agent["prompt"]}, {"role": "user", "content": task}]
+    done: set[str] = set()
     for turn in range(1, agent["max_turns"] + 1):
         last = turn == agent["max_turns"]
         if last and specs:
@@ -158,7 +159,11 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
                 output = f"error: at most {MAX_CALLS_PER_TURN} tool calls per turn, this one was not run"
             elif tool not in agent["tools"] or not isinstance(arguments, dict):
                 output = f"error: no tool {tool} with those arguments"
+            elif json.dumps([tool, arguments], sort_keys=True) in done:
+                # Small models loop on one call; a rerun would spend a container and a turn for the same output.
+                output = "error: same call as an earlier one, its output is above; change the input or answer"
             else:
+                done.add(json.dumps([tool, arguments], sort_keys=True))
                 try:
                     output = tools[tool][1](**arguments)
                 except (TypeError, ValueError) as exc:

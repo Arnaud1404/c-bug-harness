@@ -273,6 +273,18 @@ def test_loop_runs_at_most_the_per_turn_cap_of_tool_calls(server):
     assert tool_replies[-1]["content"].startswith("error: at most")
 
 
+def test_loop_does_not_rerun_a_repeated_call(server):
+    call = {"id": "c", "type": "function", "function": {"name": "run_input", "arguments": '{"args": [], "stdin": ""}'}}
+    same = {"id": "d", "type": "function", "function": {"name": "run_input", "arguments": '{"stdin": "", "args": []}'}}
+    server.replies = [reply(calls=[call]), reply(calls=[same]), reply('{"verdict": "not_triggered"}')]
+    ran = []
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, lambda args, stdin: ran.append(args) or "exit 0")}
+    loop.run_agent("verifier", "task", tools, [])
+    assert ran == [[]]
+    assert server.seen[2]["messages"][-1]["content"].startswith("error: same call")
+
+
 def test_last_turn_offers_no_tools_and_keeps_tool_role_order(server):
     call = {"id": "c", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
     max_turns = loop.load_agent("verifier")["max_turns"]
