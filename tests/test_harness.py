@@ -18,6 +18,7 @@ from harness.normalize import normalize
 from harness.tools import make_tools
 
 FIXTURES = Path(__file__).parent / "fixtures"
+TEN_LINES = "\n" * 9  # triage lines must fall inside the program
 
 
 def agent_names() -> list[str]:
@@ -342,7 +343,7 @@ def test_pipeline_passes_all_runs_and_inputs_to_checker_and_writer(monkeypatch, 
         return answers[name].pop(0)
 
     monkeypatch.setattr(pipeline, "run_agent", fake_agent)
-    test = {"name": "CASTLE-125-1.c", "code": "int main(void) {}", "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}
+    test = {"name": "CASTLE-125-1.c", "code": TEN_LINES, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}
     stages = pipeline.run_program(test, [], tmp_path, [], write_report=False)
     checker_lines = []
     for s in stages["checker"]:
@@ -371,7 +372,7 @@ def test_pipeline_drops_round_2_refuted_from_verifier_stage(monkeypatch, tmp_pat
         return answers[name].pop(0)
 
     monkeypatch.setattr(pipeline, "run_agent", fake_agent)
-    stages = pipeline.run_program({"name": "t.c", "code": "", "compile": "gcc t.c -o t"}, [], tmp_path, [],
+    stages = pipeline.run_program({"name": "t.c", "code": TEN_LINES, "compile": "gcc t.c -o t"}, [], tmp_path, [],
                                   write_report=False)
     assert stages["verifier"] == [] and stages["checker"] == []
     assert stages["rejected"][0]["stage"] == "verifier" and stages["rejected"][0]["round"] == 2
@@ -386,11 +387,25 @@ def test_pipeline_drops_a_bug_still_sent_back_after_the_last_round(monkeypatch, 
         return '{"decision": "retry", "reason": "still unclear"}'
 
     monkeypatch.setattr(pipeline, "run_agent", fake_agent)
-    test = {"name": "t.c", "code": "", "compile": "gcc t.c -o t"}
+    test = {"name": "t.c", "code": TEN_LINES, "compile": "gcc t.c -o t"}
     stages = pipeline.run_program(test, [], tmp_path, [], write_report=False)
     assert stages["checker"] == []
     assert stages["rejected"][0]["stage"] == "checker"
     assert stages["rejected"][0]["round"] == pipeline.MAX_ROUNDS
+
+
+def test_triage_bug_outside_the_program_is_rejected_before_the_verifier(monkeypatch, tmp_path):
+    answers = {"triage": ['{"bugs": [{"line": 0, "cwe": 0}, {"line": 2, "cwe": 0}, {"line": 99, "cwe": 0}],'
+                          ' "rejected": []}'],
+               "verifier": ['{"verdict": "refuted"}']}
+    monkeypatch.setattr(pipeline, "run_agent", lambda name, *a, **kw: answers[name].pop(0))
+    stages = pipeline.run_program({"name": "t.c", "code": "int x;\nint y;", "compile": "gcc t.c -o t"}, [],
+                                  tmp_path, [], write_report=False)
+    assert stages["triage"] == [{"line": 2, "cwe": 0}]
+    rejected_lines = []
+    for item in stages["rejected"]:
+        rejected_lines.append((item["stage"], item["line"]))
+    assert rejected_lines == [("harness", 0), ("harness", 99), ("verifier", 2)]
 
 
 def test_invalid_triage_answer_counts_as_empty(monkeypatch, tmp_path):

@@ -91,7 +91,12 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
         return stages
     for item in answer["rejected"]:
         stages["rejected"].append({"stage": "triage", **item})
-    bugs = answer["bugs"]
+    bugs = []
+    for bug in answer["bugs"]:
+        if 1 <= bug["line"] <= test["code"].count("\n") + 1:
+            bugs.append(bug)
+        else:
+            stages["rejected"].append({"stage": "harness", **bug, "reason": "no such line in the program"})
     if len(bugs) > MAX_BUGS:
         stages["truncated_triage"] = len(bugs)
         bugs = bugs[:MAX_BUGS]
