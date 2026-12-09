@@ -6,7 +6,7 @@ This repository measures how much an agent harness helps a small local model fin
 - **Model alone**, with CASTLE's own prompt.
 - **Model plus harness**: analysers, then triage, then a verifier and a checker that can send work back to it, then a writer.
 
-The work proposal is in `proposal/proposition.tex` (French). The papers the design draws on are in `docs/related-work.md`.
+A one-page summary in plain English, with the scope, is in `TLDR.md`. The work proposal is in `proposal/proposition.tex` (French). The papers the design draws on are in `docs/related-work.md`.
 
 ```mermaid
 flowchart LR
