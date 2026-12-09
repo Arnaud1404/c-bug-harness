@@ -23,7 +23,7 @@ flowchart LR
     end
 ```
 
-Each agent is one file in `agents/`: a header giving its tools and turn limit, then its prompt. `harness/pipeline.py` chains the agents, and `harness/loop.py` runs one agent against the model server. The model never runs anything itself. The harness runs the tool and sends the real output back to the model.
+Each agent is one file in `agents/`: a header giving its tools and turn limit, then its prompt. `harness/pipeline.py` chains the agents, and `harness/loop.py` runs one agent against the model server. The model never runs anything itself. The harness runs the tool and sends the real output back to the model. The loop enforces its rules in code: at most 3 tool calls per turn, no rerun of an identical call, an error reply for a malformed call, and a 2 GB memory and 256-process cap on each tool container.
 
 ## Layout
 

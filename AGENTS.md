@@ -24,7 +24,8 @@ A change is done when `make test lint` and `scripts/check_proposal.py` pass. A c
 - Python 3.12, explicit `for` loops: no comprehensions, no generator expressions, no `any()`/`all()` over generators.
 - No new dependency for the harness: it uses the standard library only. Dev tools are pinned in `requirements-dev.txt`.
 - Pin every download: image digests, apt versions and SHA-256 checksums in `analyzers/Dockerfile`, model checksums in `models.lock`, actions by commit SHA.
-- The model never runs code directly. Every tool runs in the analyser image with `--network none`, through `harness/docker.py`.
+- The model never runs code directly. Every tool runs in the analyser image with `--network none`, through `harness/docker.py`, with the memory and process caps of `TOOL_LIMITS`.
+- Model output is untrusted. In `harness/loop.py`, every tool call gets exactly one `tool` reply, a bad call gets an `error:` reply and never raises, and the per-turn cap and repeated-call refusal stay in code, not only in prompts. A new rule comes with a test against the scripted server.
 - When a number in the proposal changes (turn limits, rounds, timeouts, versions), update `FACTS` in `scripts/check_proposal.py`.
 - Every quote in `docs/related-work.md` is verbatim from the linked version. Do not add a quote that was not read in the source.
 
