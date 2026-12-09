@@ -9,8 +9,8 @@
 
 Rules the code enforces whatever the model says: an unknown header key stops
 the run before the first call; at most MAX_CALLS_PER_TURN tool calls run per
-turn; a call identical to an earlier one is not rerun; a malformed call gets
-an error reply instead of crashing the run.
+turn; a call identical to an earlier one that gave real output is not rerun;
+a malformed call gets an error reply instead of crashing the run.
 
 The model server is any OpenAI-compatible endpoint (llama-server here).
 """
