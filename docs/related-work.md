@@ -1,6 +1,6 @@
 # Related work: what the build takes from it
 
-Papers and posts that use a model on C code or sanitizer output, kept to the ideas this repository uses or plans to use. Every quote below is verbatim, from the version linked, read on 26 November 2026. The "Taken" line says where the idea lives in this repository, or that it is not built yet.
+Papers and posts that use a model on C code or sanitizer output, kept to the ideas this repository uses or plans to use. Every quote below is verbatim, from the version linked. The "Taken" line says where the idea lives in this repository, or that it is not built yet.
 
 ## LLM4SA: a model inspects static analyser warnings
 

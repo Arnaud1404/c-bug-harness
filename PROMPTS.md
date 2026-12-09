@@ -2,9 +2,9 @@
 
 These are the prompts that shaped this repository, taken from the Claude Code session. Quotes are trimmed and edited for spelling and tone, and the meaning is unchanged. The analyser image predates this repository: its commits come from c-secure-build and keep their dates.
 
-**Involvement:** the harness design comes from a whiteboard drawn with my tutor, Emmanuel Fleury, on 26 November 2026. Claude Code wrote the initial harness code, agent prompts and revised proposal; I chose the scope and the models. On 27 November 2026 I reviewed the harness and proposal line by line with Antigravity and fixed the checker evidence path, Infer checker split, stratified pilot selection, sanitizer runtime options, JSON parsing, scoring intervals and temperature control.
+**Involvement:** the harness design comes from a whiteboard drawn with my tutor, Emmanuel Fleury. Claude Code wrote the initial harness code, agent prompts and revised proposal; I chose the scope and the models. I then reviewed the harness and proposal line by line with Antigravity and fixed the checker evidence path, Infer checker split, stratified pilot selection, sanitizer runtime options, JSON parsing, scoring intervals and temperature control.
 
-## 26 November 2026: from the whiteboard to a repository
+## From the whiteboard to a repository
 
 - "Fleury detected the AI slop because I didn't clarify the boucle agentique. He wants dedicated skills with separate agents for dedicated tasks, akin to this picture, and somewhat close to LLM council in the idea. Review the proposition and make sure everything is set up correctly. Semgrep is a bit sloppy, he knows people from Infer, he's not familiar with CodeQL."
 - "Also make sure everything is actually in the repo. He flagged me when the agentic loop didn't contain any .md files."
@@ -14,6 +14,7 @@ These are the prompts that shaped this repository, taken from the Claude Code se
 - "Do not implement the actual proposition, just make an updated version in its own repo." The model runs were stopped at that point. Only the code the proposal cites was kept.
 - "Find good research about making such agentic pipelines, especially on C code", then "just document which ones are worth taking inspiration from for the build, quote them". This produced `docs/related-work.md`.
 
-## 9 December 2026: strict loop rules
+## Strict loop rules
 
-- "Check numerics, implement strict rules about the agentic loop, make sure everything is OK", with the smallest change that does the job. Claude Code moved the loop's conventions into code with a test each: header check, 3 tool calls per turn, no rerun of an identical call, error replies for malformed calls, memory and process caps on tool containers, triage lines bounded to the program. The same pass found that unparsed answers of the model-alone condition were not counted as invalid, and fixed it.
+- "Check numerics, implement strict rules about the agentic loop, make sure everything is OK", with the smallest change that does the job. Claude Code moved the loop's conventions into code with a test each: header check, 3 tool calls per turn, no rerun of an identical call, error replies for malformed calls, memory and process caps on tool containers, triage lines bounded to the program and one bug per line. The same pass found that unparsed answers of the model-alone condition were not counted as invalid, and fixed it. A code review then found holes in these rules, fixed in the same branch.
+- "Remove dates entirely." Dates were taken out of the proposal and the docs. Commit dates stay in the git history.

@@ -13,7 +13,7 @@ The third argument is the program's build command, copied from the `compile` fie
 
 ## Versions
 
-Latest stable release of each tool on 24 November 2026. The base is Ubuntu 26.10 (snapshot `20261124T000000Z`), the only Ubuntu release that ships GCC 16.2. It is supported until July 2027, which covers this work.
+Each tool is pinned to a stable release. The base is Ubuntu 26.10 (apt snapshot `20261124T000000Z`), the only Ubuntu release that ships GCC 16.2.
 
 | Tool | Version | Source |
 |---|---|---|
@@ -22,7 +22,7 @@ Latest stable release of each tool on 24 November 2026. The base is Ubuntu 26.10
 | Clang static analyzer (scan-build) | 23.1.6 | LLVM release tarball, clang and scan-build only |
 | GCC `-fanalyzer` | 16.2.0 | Ubuntu 26.10 `gcc-16`, linked as `gcc` and `cc` |
 | Infer | 1.3.0 | GitHub release (bundles its own clang 21) |
-| ESBMC | 8.8 | GitHub release, released 23 November 2026 |
+| ESBMC | 8.8 | GitHub release |
 | Frama-C EVA | 33.0 (Arsenic) | opam, on Ubuntu's OCaml 5.4.1, opam-repository at commit `a305f52` |
 
 Downloads are checked by SHA-256 in the Dockerfile. Ubuntu has no current Frama-C or cppcheck package: Frama-C 25 and cppcheck 2.21 were the alternatives. `versions.sh` prints the versions from inside the image.

@@ -1,10 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# Static analysers for the CASTLE comparison, each at its latest stable release
-# on 24 November 2026.
+# Static analysers for the CASTLE comparison, each at a pinned stable release.
 # Build from the repository root: docker build -f analyzers/Dockerfile .
 
-# ubuntu:26.10, the newest release, for GCC 16.2. It is supported until
-# July 2027, which covers this study; 26.04 LTS only ships a GCC 16 snapshot.
+# ubuntu:26.10 for GCC 16.2. 26.04 LTS only ships a GCC 16 snapshot.
 ARG BASE=docker.io/library/ubuntu@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
 ARG SNAPSHOT=20261124T000000Z
 
