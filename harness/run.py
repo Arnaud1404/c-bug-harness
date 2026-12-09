@@ -1,8 +1,8 @@
 """Runs one condition on CASTLE programs and writes runs/<condition>/<label>/<id>.json.
 
   python -m harness.run analyzers
-  python -m harness.run llm     --label qwen3.5-9b [--temperature 0] [--per-cwe 1] [--ids 125-1 ...]
-  python -m harness.run harness --label qwen3.5-9b [--temperature 0] [--per-cwe 1] [--no-report]
+  python -m harness.run llm     --label qwen3.5-9b [--temperature 0] [--pilot | --ids 125-1 ...]
+  python -m harness.run harness --label qwen3.5-9b [--temperature 0] [--pilot] [--no-report]
 
 A program already written is skipped, so a stopped run resumes.
 """
@@ -22,45 +22,30 @@ from harness.loop import URL, chat
 from harness.pipeline import run_program
 
 
-def select(tests: list[dict], per_cwe: int, ids: list[str]) -> list[dict]:
-    """Selects tests by explicit IDs or stratified per CWE (preserving the
-    60/40 vulnerable/clean split so pilots include clean programs)."""
+def select(tests: list[dict], pilot: bool, ids: list[str]) -> list[dict]:
+    """Explicit IDs, or the pilot: one program per CWE, vulnerable for 3 CWEs
+    out of 5 and clean for the other 2, so 25 CWEs give 15 and 10 as in the
+    full set."""
     if ids:
         chosen = []
         for t in tests:
             if t["id"] in ids:
                 chosen.append(t)
         return chosen
-    if not per_cwe:
+    if not pilot:
         return tests
     by_cwe: dict[int, list[dict]] = {}
     for t in tests:
         by_cwe.setdefault(t["cwe"], []).append(t)
     chosen = []
     for idx, cwe_tests in enumerate(by_cwe.values()):
-        vuln = []
-        clean = []
+        want_vuln = idx % 5 < 3
         for t in cwe_tests:
-            if t["vulnerable"]:
-                vuln.append(t)
-            else:
-                clean.append(t)
-        if per_cwe == 1:
-            want_vuln = idx % 5 < 3
-            pool = vuln if want_vuln else clean
-            fallback = clean if want_vuln else vuln
-            if pool:
-                chosen.append(pool[0])
-            elif fallback:
-                chosen.append(fallback[0])
+            if t["vulnerable"] == want_vuln:
+                chosen.append(t)
+                break
         else:
-            want_v = min(len(vuln), max(1, round(per_cwe * 0.6)))
-            want_c = min(len(clean), per_cwe - want_v)
-            picked = vuln[:want_v] + clean[:want_c]
-            remaining = vuln[want_v:] + clean[want_c:]
-            while len(picked) < per_cwe and remaining:
-                picked.append(remaining.pop(0))
-            chosen.extend(picked)
+            chosen.append(cwe_tests[0])
     return chosen
 
 
@@ -88,13 +73,13 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("condition", choices=["analyzers", "llm", "harness"])
     parser.add_argument("--label", default="")
-    parser.add_argument("--per-cwe", type=int, default=0)
+    parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--ids", nargs="*", default=[])
     parser.add_argument("--no-report", action="store_true")
     parser.add_argument("--temperature", type=float, default=None)
     args = parser.parse_args()
     dataset = castle.load()
-    tests = select(dataset["tests"], args.per_cwe, args.ids)
+    tests = select(dataset["tests"], args.pilot, args.ids)
     out_dir = RUNS / args.condition / (args.label or "tools")
     out_dir.mkdir(parents=True, exist_ok=True)
     model = served_model() if args.condition != "analyzers" else None

@@ -159,12 +159,12 @@ def test_build_and_run_stop_inside_the_container(monkeypatch, tmp_path):
         assert "timeout " in script
 
 
-def test_select_per_cwe_stratifies_clean_programs():
+def test_pilot_picks_one_program_per_cwe_with_clean_ones():
     tests = []
     for cwe in (125, 190, 416, 476, 787):
         tests.append({"id": f"{cwe}-1", "cwe": cwe, "vulnerable": True})
         tests.append({"id": f"{cwe}-2", "cwe": cwe, "vulnerable": False})
-    one = run.select(tests, per_cwe=1, ids=[])
+    one = run.select(tests, pilot=True, ids=[])
     assert len(one) == 5
     vuln_count = 0
     clean_count = 0
@@ -174,8 +174,6 @@ def test_select_per_cwe_stratifies_clean_programs():
         else:
             clean_count += 1
     assert vuln_count == 3 and clean_count == 2
-    two = run.select(tests, per_cwe=2, ids=[])
-    assert len(two) == 10
 
 
 def test_union_prefers_non_zero_cwe_on_same_line():
