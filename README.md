@@ -1,48 +1,97 @@
 # c-bug-harness
 
-This repository measures how much an agent harness helps a small local model find bugs in C, with the model fixed. The test set is the 250 programs of [CASTLE](https://github.com/CASTLE-Benchmark/CASTLE-Benchmark). It compares three conditions:
-
-- **Analysers alone**, with no model, as the reference.
-- **Model alone**, with CASTLE's own prompt.
-- **Model plus harness**: analysers, then triage, then a verifier and a checker that can send work back to it, then a writer.
-
-A one-page summary in plain English, with the scope, is in `TLDR.md`. The work proposal is in `proposal/proposition.tex` (French). The papers the design draws on are in `docs/related-work.md`.
+Can a small AI model that runs on a laptop find more bugs in C code when it works inside a harness? Here, a harness is a set of steps, tools and checks around the model. The model stays fixed, so any gain comes from the harness. The design follows a whiteboard drawn with the course tutor. The full plan, in French, is `proposal/proposition.tex`, and the papers it draws on are in `docs/related-work.md`.
 
 ```mermaid
 flowchart LR
-    P[CASTLE program] --> A["analyzers/run.sh<br/>8 runs, Docker image"]
-    A -->|"findings (harness/normalize.py)"| T[triage]
-    T --> V[verifier]
-    V <-->|"build_san, run_input<br/>container, no network"| S[(analyser image)]
-    V -->|verdict + recorded run output| C[checker]
-    C -->|retry, at most 2 rounds| V
-    C -->|accept| W[writer] --> R[REPORT.md]
-    T & V & C -->|reject, with reason| X[rejected]
-    subgraph loop ["harness/loop.py: one agent"]
-        M[model server<br/>OpenAI-compatible] <--> L[tool calls run by the harness]
+    subgraph frame ["c-bug-harness"]
+        direction LR
+        subgraph dataset ["CASTLE-C250"]
+            direction TB
+            programs["250 single-file C programs<br/>25 CWEs, 10 each"]
+            split["150 vulnerable, bug line known<br/>100 clean"]
+            programs ~~~ split
+        end
+        subgraph analysers ["Analysers"]
+            direction TB
+            image["7 tools, 8 runs<br/>analyzers/run.sh"]
+            findings["one list of findings<br/>harness/normalize.py"]
+            image --> findings
+        end
+        subgraph alone ["Model alone"]
+            llm["CASTLE prompt<br/>no tool"]
+        end
+        subgraph agents ["Model plus harness"]
+            direction TB
+            triage["triage<br/>1 turn"]
+            verifier["verifier<br/>6 turns max"]
+            tools["build_san, run_input<br/>container, no network<br/>2 GB, 256 processes"]
+            checker["checker<br/>1 turn"]
+            writer["writer<br/>1 turn"]
+            report["REPORT.md"]
+            rejected["rejected<br/>stage and reason"]
+            triage --> verifier
+            verifier <--> tools
+            verifier -- "verdict, recorded runs" --> checker
+            checker -- "retry, once" --> verifier
+            checker -- accept --> writer --> report
+            triage -.-> rejected
+            verifier -.-> rejected
+            checker -.-> rejected
+        end
+        subgraph scoring ["Scoring"]
+            direction TB
+            castle["CASTLE score<br/>TP +5, TN +2, FP -1<br/>Top 25 bonus"]
+            measures["bugs found, false positives<br/>time, tokens, invalid answers"]
+            castle ~~~ measures
+        end
+        dataset --> analysers
+        dataset --> alone
+        analysers -- findings --> agents
+        alone --> scoring
+        analysers -- "analysers alone" --> scoring
+        agents -- "after triage, verifier, checker" --> scoring
     end
+
+    classDef item fill:#ffffff,stroke:#444444,stroke-width:1.5px,stroke-dasharray:5 4,color:#000000
+    classDef sandbox fill:#e3ecf7,stroke:#444444,stroke-width:1.5px,color:#000000
+    classDef good fill:#d9f2dc,stroke:#444444,stroke-width:1.5px,color:#000000
+    classDef bad fill:#f8d7d7,stroke:#444444,stroke-width:1.5px,color:#000000
+    class programs,split,image,findings,triage,verifier,checker,writer,llm,castle,measures item
+    class tools sandbox
+    class report good
+    class rejected bad
+    style frame fill:#ffffff,stroke:#000000,stroke-width:2px,stroke-dasharray:9 6
+    style dataset fill:#f2f2f2,stroke:#555555,stroke-width:3px
+    style analysers fill:#f2f2f2,stroke:#555555,stroke-width:3px
+    style alone fill:#f2f2f2,stroke:#555555,stroke-width:3px
+    style agents fill:#f2f2f2,stroke:#555555,stroke-width:3px
+    style scoring fill:#f2f2f2,stroke:#555555,stroke-width:3px
 ```
 
-Each agent is one file in `agents/`: a header giving its tools and turn limit, then its prompt. `harness/pipeline.py` chains the agents, and `harness/loop.py` runs one agent against the model server. The model never runs anything itself. The harness runs the tool and sends the real output back to the model. The loop enforces its rules in code: at most 3 tool calls run per turn, no rerun of an identical call that already gave real output, an error reply for a malformed call, and a 2 GB memory (swap included) and 256-process cap on each tool container.
+## What is measured
 
-## Layout
+- **Test set**: CASTLE, a public benchmark of 250 small C programs. 150 have a known bug on a known line, and 100 have no bug.
+- **Models**: Qwen3.5 9B and Gemma 4 E4B, run one at a time through llama.cpp on a laptop GPU with 8 GB of memory. The files are pinned by SHA-256 in `models.lock`.
+- **Model alone**: the model reads the code with CASTLE's own prompt and lists the bugs it sees.
+- **Model plus harness**: the analysers run first, then four agents work in turn.
+  1. Triage groups the analyser warnings and keeps the ones that look real.
+  2. The verifier compiles the program with AddressSanitizer and UndefinedBehaviorSanitizer and runs it with inputs it picks, to show the bug happening.
+  3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
+  4. The writer turns the accepted bugs into `REPORT.md`.
+- **Analysers alone**: the 7 analysers with no model, as the reference.
+- **Scores**: bugs found, false positives, time, tokens, answers the harness cannot read, and the CASTLE score. The score is computed after triage, after the verifier and after the checker, so one run gives the gain of each agent.
 
-- `analyzers/`: the analyser image (flawfinder, cppcheck, GCC `-fanalyzer`, Clang SA, Infer, ESBMC, Frama-C EVA), with versions and flags in `analyzers/README.md`.
-- `agents/`: the triage, verifier, checker and writer prompts.
-- `harness/`:
-  - `normalize.py`: analyser reports to findings;
-  - `castle.py`: the CASTLE answer parser and score, ported from CASTLE-Source;
-  - `loop.py`, `pipeline.py`, `tools.py`: the harness;
-  - `run.py`, `score.py`: the conditions and the result table.
-- `scripts/`:
-  - `fetch.sh`: CASTLE at a fixed commit, plus the model files checked against `models.lock`;
-  - `serve.sh`: `llama-server` in Docker;
-  - `check_proposal.py`: checks that the proposal cites only tracked files and the numbers in the code.
+Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models.
+
+## Safety
+
+The model never runs anything itself. `harness/loop.py` runs every tool in a container with no network and sends the real output back. The loop enforces its rules in code: at most 3 tool calls per turn, no rerun of a call that already gave real output, an error reply for a malformed call, and a 2 GB memory and 256-process cap on each tool container.
 
 ## Run
 
 ```bash
-make test lint                    # no GPU, no Docker, no dataset needed
+make test lint                    # runs without GPU, Docker or dataset
 make docker-analyzers             # builds the analyser image (6.7 GB), runs analyzers/test.sh
 scripts/fetch.sh                  # CASTLE + model files
 python -m harness.analyze         # analysers on all 250 programs -> runs/raw/
@@ -51,19 +100,21 @@ scripts/serve.sh qwen3.5-9b
 python -m harness.run llm     --label qwen3.5-9b-t0 --temperature 0 --pilot
 python -m harness.run harness --label qwen3.5-9b-t0 --temperature 0 --pilot
 python -m harness.score
-python scripts/check_proposal.py
+python scripts/check_proposal.py  # the proposal cites only tracked files and the numbers in the code
 ```
 
-`--pilot` selects a stratified 25-program pilot (one per CWE, 15 vulnerable and 10 clean). Omit `--temperature` to compare `llama-server` defaults against `--temperature 0`. Infer findings are split by checker (`infer-pulse`, `infer-starvation`), with `infer-liveness` (`DEAD_STORE`) counted separately. The triage stage is scored after the harness drops bugs on a line outside the program or on a line already kept.
+`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix the Python commands with `MSYS_NO_PATHCONV=1` so Docker receives the mount paths unchanged.
 
-On Git Bash for Windows, prefix the Python commands with `MSYS_NO_PATHCONV=1` so Docker receives the mount paths unchanged.
+## Where to look
+
+- `agents/`: the four prompts. A header gives each agent its tools and turn limit.
+- `harness/loop.py` runs one agent, `harness/pipeline.py` chains them, `harness/tools.py` holds the two verifier tools.
+- `harness/castle.py`: the CASTLE answer parser and score, ported from CASTLE-Source.
+- `analyzers/`: the analyser image, with versions and flags in `analyzers/README.md`.
 
 ## Status and limits
 
-- **Tested**:
-  - `tests/test_harness.py` runs the loop against a scripted server and covers the verifier and checker rounds;
-  - `analyzers/test.sh` passes in the image;
-  - the two verifier tools ran on a real CASTLE program.
-- **Not run yet**: `scripts/serve.sh`, any model run, and the full analyser pass over the 250 programs.
-- **Scoring quirk**: the CASTLE score keeps one quirk of the original notebook. After the first true positive, every Top 25 program earns its bonus, found or not (see `harness/castle.score`).
-- **Scale**: 250 small single-file programs do not give a detection rate on real code.
+- Tested: `tests/test_harness.py` runs the loop against a scripted server and covers the verifier and checker rounds. `analyzers/test.sh` passes in the image, and the two verifier tools ran on a real CASTLE program.
+- Not run yet: `scripts/serve.sh`, any model run, and the analyser pass over the 250 programs.
+- The CASTLE score keeps one quirk of the original notebook: after the first true positive, every Top 25 program earns its bonus, found or not (see `harness/castle.score`).
+- 250 small single-file programs do not give a detection rate on real code, and the results hold only for these two models at this quantisation.
