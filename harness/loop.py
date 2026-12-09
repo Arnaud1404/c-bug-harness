@@ -51,6 +51,32 @@ def chat(messages: list[dict], tools: list[dict] | None = None,
     return reply
 
 
+def call_model(agent: str, turn: int, messages: list[dict], tools: list[dict] | None,
+               trace: list[dict], temperature: float | None = None) -> dict | None:
+    """One model call, recorded in trace with its time, tokens and model.
+    Returns the reply message, or None when the server answers an HTTP error."""
+    try:
+        reply = chat(messages, tools, temperature=temperature)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        trace.append({"agent": agent, "turn": turn, "seconds": 0.0, "model": None,
+                      "temperature": temperature, "prompt_tokens": 0, "completion_tokens": 0,
+                      "error": f"HTTP {exc.code}: {detail}", "calls": []})
+        return None
+    choice = reply["choices"][0]
+    message = choice["message"]
+    usage = reply.get("usage") or {}
+    record = {"agent": agent, "turn": turn, "seconds": reply["seconds"], "model": reply.get("model"),
+              "temperature": temperature, "finish_reason": choice.get("finish_reason"),
+              "prompt_tokens": usage.get("prompt_tokens", 0),
+              "completion_tokens": usage.get("completion_tokens", 0), "calls": []}
+    reasoning = message.get("reasoning_content")
+    if reasoning:
+        record["reasoning"] = reasoning
+    trace.append(record)
+    return message
+
+
 def load_agent(name: str) -> dict:
     """agents/<name>.md: a header of `key: value` lines between --- fences,
     then the prompt."""
@@ -130,26 +156,11 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
                 messages[-1]["content"] = f"{messages[-1]['content']}\n\n[{notice}]"
             else:
                 messages.append({"role": "user", "content": notice})
-        try:
-            reply = chat(messages, None if last else specs, temperature=temperature)
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            trace.append({"agent": name, "turn": turn, "seconds": 0.0, "model": None,
-                          "temperature": temperature, "prompt_tokens": 0, "completion_tokens": 0,
-                          "error": f"HTTP {exc.code}: {detail}", "calls": []})
+        message = call_model(name, turn, messages, None if last else specs, trace, temperature)
+        if message is None:
             return ""
-        choice = reply["choices"][0]
-        message = choice["message"]
         calls = message.get("tool_calls") or []
-        usage = reply.get("usage") or {}
-        record = {"agent": name, "turn": turn, "seconds": reply["seconds"], "model": reply.get("model"),
-                  "temperature": temperature, "finish_reason": choice.get("finish_reason"),
-                  "prompt_tokens": usage.get("prompt_tokens", 0),
-                  "completion_tokens": usage.get("completion_tokens", 0), "calls": []}
-        reasoning = message.get("reasoning_content")
-        if reasoning:
-            record["reasoning"] = reasoning
-        trace.append(record)
+        record = trace[-1]
         if not calls or last:
             return message.get("content") or ""
         messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})

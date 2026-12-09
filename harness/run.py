@@ -13,12 +13,11 @@ import argparse
 import json
 import sys
 import time
-import urllib.error
 import urllib.request
 
 from harness import castle
 from harness.analyze import RUNS
-from harness.loop import URL, chat
+from harness.loop import URL, call_model
 from harness.pipeline import run_program
 
 
@@ -96,31 +95,11 @@ def main() -> int:
             record["per_tool"] = found
         elif args.condition == "llm":
             # CASTLE's own LLM run: its prompt as system message, the code fenced.
-            try:
-                reply = chat([{"role": "system", "content": dataset["prompt"]},
-                              {"role": "user", "content": f"```{test['code']}\n```"}],
-                             temperature=args.temperature)
-            except urllib.error.HTTPError as exc:
-                detail = exc.read().decode("utf-8", errors="replace")[:300]
-                record["trace"].append({"agent": "llm", "turn": 1, "seconds": 0.0, "model": None,
-                                        "temperature": args.temperature, "prompt_tokens": 0,
-                                        "completion_tokens": 0, "error": f"HTTP {exc.code}: {detail}", "calls": []})
-                record["answer"] = ""
-                record["findings"] = []
-            else:
-                choice = reply["choices"][0]
-                text = choice["message"].get("content") or ""
-                usage = reply.get("usage") or {}
-                call_rec = {"agent": "llm", "turn": 1, "seconds": reply["seconds"], "model": reply.get("model"),
-                            "temperature": args.temperature, "finish_reason": choice.get("finish_reason"),
-                            "prompt_tokens": usage.get("prompt_tokens", 0),
-                            "completion_tokens": usage.get("completion_tokens", 0), "calls": []}
-                reasoning = choice["message"].get("reasoning_content")
-                if reasoning:
-                    call_rec["reasoning"] = reasoning
-                record["trace"].append(call_rec)
-                record["answer"] = text
-                record["findings"] = castle.parse_llm_report(test["code"], text)
+            message = call_model("llm", 1, [{"role": "system", "content": dataset["prompt"]},
+                                            {"role": "user", "content": f"```{test['code']}\n```"}],
+                                 None, record["trace"], args.temperature)
+            record["answer"] = (message.get("content") or "") if message else ""
+            record["findings"] = castle.parse_llm_report(test["code"], record["answer"])
         else:
             stages = run_program(test, found, RUNS / "work" / args.label / test["id"],
                                  record["trace"], write_report=not args.no_report, temperature=args.temperature)
