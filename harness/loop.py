@@ -170,11 +170,13 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
                 # Small models loop on one call; a rerun would spend a container and a turn for the same output.
                 output = "error: same call as an earlier one, its output is above; change the input or answer"
             else:
-                done.add(key)
                 try:
                     output = tools[tool][1](**arguments)
                 except (TypeError, ValueError) as exc:
                     output = f"error: {exc}"
+                # A failed try (no build yet, a timeout) may succeed later, so only real output blocks a rerun.
+                if not output.startswith(("error:", "exit 124")):
+                    done.add(key)
             record["calls"].append({"tool": tool, "arguments": arguments, "output": output})
             messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": output})
     return ""

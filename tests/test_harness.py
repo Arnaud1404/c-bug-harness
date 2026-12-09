@@ -302,6 +302,18 @@ def test_loop_does_not_rerun_a_repeated_call(server):
     assert server.seen[2]["messages"][-1]["content"].startswith("error: same call")
 
 
+def test_loop_reruns_a_call_whose_first_try_failed(server):
+    run = {"id": "r", "type": "function", "function": {"name": "run_input", "arguments": '{"args": [], "stdin": ""}'}}
+    build = {"id": "b", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
+    server.replies = [reply(calls=[run]), reply(calls=[build]), reply(calls=[run]), reply('{"verdict": "confirmed"}')]
+    built = []
+    tools = {"build_san": ({"name": "build_san"}, lambda: built.append(1) or "exit 0"),
+             "run_input": ({"name": "run_input"},
+                           lambda args, stdin: "exit 1\nERROR: AddressSanitizer" if built else "error: no build")}
+    loop.run_agent("verifier", "task", tools, [])
+    assert server.seen[3]["messages"][-1]["content"] == "exit 1\nERROR: AddressSanitizer"
+
+
 def test_last_turn_offers_no_tools_and_keeps_tool_role_order(server):
     call = {"id": "c", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
     max_turns = loop.load_agent("verifier")["max_turns"]
