@@ -145,18 +145,20 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
             return message.get("content") or ""
         messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
         for call in calls:
-            fn = call["function"]
+            # Model output is untrusted: every call gets one tool reply, and a bad call gets an error, never a crash.
+            fn = call.get("function")
+            tool = fn.get("name") if isinstance(fn, dict) else None
             try:
-                arguments = json.loads(fn.get("arguments") or "{}")
-            except json.JSONDecodeError:
+                arguments = json.loads(fn.get("arguments") or "{}") if tool else None
+            except (json.JSONDecodeError, TypeError):
                 arguments = None
-            if fn["name"] not in agent["tools"] or not isinstance(arguments, dict):
-                output = f"error: no tool {fn['name']} with those arguments"
+            if tool not in agent["tools"] or not isinstance(arguments, dict):
+                output = f"error: no tool {tool} with those arguments"
             else:
                 try:
-                    output = tools[fn["name"]][1](**arguments)
-                except TypeError as exc:
+                    output = tools[tool][1](**arguments)
+                except (TypeError, ValueError) as exc:
                     output = f"error: {exc}"
-            record["calls"].append({"tool": fn["name"], "arguments": arguments, "output": output})
+            record["calls"].append({"tool": tool, "arguments": arguments, "output": output})
             messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": output})
     return ""

@@ -236,6 +236,28 @@ def test_loop_refuses_a_tool_the_agent_does_not_have(server):
     assert "tools" not in server.seen[0]
 
 
+def test_loop_answers_every_bad_tool_call_with_an_error(server):
+    def nul_byte(args, stdin):
+        raise ValueError("embedded null byte")
+
+    calls = [{"id": "c1", "type": "function"},
+             {"id": "c2", "type": "function", "function": {"name": "triage_tool", "arguments": "{}"}},
+             {"id": "c3", "type": "function", "function": {"name": "run_input", "arguments": "[1]"}},
+             {"id": "c4", "type": "function", "function": {"name": "run_input", "arguments": '{"args": ["\\u0000"],'
+                                                                                          ' "stdin": ""}'}}]
+    server.replies = [reply(calls=calls), reply('{"verdict": "refuted"}')]
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, nul_byte), "triage_tool": ({"name": "triage_tool"}, lambda: "ran")}
+    trace = []
+    assert loop.run_agent("verifier", "task", tools, trace) == '{"verdict": "refuted"}'
+    answers = server.seen[1]["messages"][-4:]
+    ids = []
+    for message in answers:
+        assert message["role"] == "tool" and message["content"].startswith("error:")
+        ids.append(message["tool_call_id"])
+    assert ids == ["c1", "c2", "c3", "c4"]
+
+
 def test_last_turn_offers_no_tools_and_keeps_tool_role_order(server):
     call = {"id": "c", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
     max_turns = loop.load_agent("verifier")["max_turns"]
