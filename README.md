@@ -3,71 +3,36 @@
 Can a small AI model that runs on a laptop find more bugs in C code when it works inside a harness? Here, a harness is a set of steps, tools and checks around the model. The model stays fixed, so any gain comes from the harness. The design follows a whiteboard drawn with the course tutor. The full plan, in French, is `proposal/proposition.tex`, and the papers it draws on are in `docs/related-work.md`.
 
 ```mermaid
-flowchart LR
-    subgraph frame ["c-bug-harness"]
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "arial, sans-serif", "primaryTextColor": "#000000", "textColor": "#000000", "titleColor": "#000000", "lineColor": "#8c8c8c", "edgeLabelBackground": "#ffffff", "clusterBkg": "#f2f2f2", "clusterBorder": "#555555"}}}%%
+flowchart TB
+    dataset["<b>CASTLE-C250</b><br/>150 vulnerable<br/>100 clean"]
+    analysers["<b>Analysers</b><br/>7 tools, 8 runs"]
+    llm["<b>Model alone</b><br/>CASTLE prompt"]
+    subgraph agents ["Model plus harness"]
         direction LR
-        subgraph dataset ["CASTLE-C250"]
-            direction TB
-            programs["250 single-file C programs<br/>25 CWEs, 10 each"]
-            split["150 vulnerable, bug line known<br/>100 clean"]
-            programs ~~~ split
-        end
-        subgraph analysers ["Analysers"]
-            direction TB
-            image["7 tools, 8 runs<br/>analyzers/run.sh"]
-            findings["one list of findings<br/>harness/normalize.py"]
-            image --> findings
-        end
-        subgraph alone ["Model alone"]
-            llm["CASTLE prompt<br/>no tool"]
-        end
-        subgraph agents ["Model plus harness"]
-            direction TB
-            triage["triage<br/>1 turn"]
-            verifier["verifier<br/>6 turns max"]
-            tools["build_san, run_input<br/>container, no network<br/>2 GB, 256 processes"]
-            checker["checker<br/>1 turn"]
-            writer["writer<br/>1 turn"]
-            report["REPORT.md"]
-            rejected["rejected<br/>stage and reason"]
-            triage --> verifier
-            verifier <--> tools
-            verifier -- "verdict, recorded runs" --> checker
-            checker -- "retry, once" --> verifier
-            checker -- accept --> writer --> report
-            triage -.-> rejected
-            verifier -.-> rejected
-            checker -.-> rejected
-        end
-        subgraph scoring ["Scoring"]
-            direction TB
-            castle["CASTLE score<br/>TP +5, TN +2, FP -1<br/>Top 25 bonus"]
-            measures["bugs found, false positives<br/>time, tokens, invalid answers"]
-            castle ~~~ measures
-        end
-        dataset --> analysers
-        dataset --> alone
-        analysers -- findings --> agents
-        alone --> scoring
-        analysers -- "analysers alone" --> scoring
-        agents -- "after triage, verifier, checker" --> scoring
+        triage["triage"] --> verifier["verifier"]
+        verifier -- verdict --> checker["checker"]
+        checker -- retry --> verifier
+        checker -- accept --> writer["writer"] --> report["REPORT.md"]
     end
+    scoring["<b>Scoring</b><br/>CASTLE score<br/>bugs, false positives<br/>time, tokens"]
+    dataset --> analysers & llm
+    analysers -- findings --> agents
+    analysers -- "analysers alone" --> scoring
+    llm --> scoring
+    agents --> scoring
 
+    classDef panel fill:#f2f2f2,stroke:#555555,stroke-width:2px,color:#000000
     classDef item fill:#ffffff,stroke:#444444,stroke-width:1.5px,stroke-dasharray:5 4,color:#000000
-    classDef sandbox fill:#e3ecf7,stroke:#444444,stroke-width:1.5px,color:#000000
     classDef good fill:#d9f2dc,stroke:#444444,stroke-width:1.5px,color:#000000
-    classDef bad fill:#f8d7d7,stroke:#444444,stroke-width:1.5px,color:#000000
-    class programs,split,image,findings,triage,verifier,checker,writer,llm,castle,measures item
-    class tools sandbox
+    class dataset,analysers,llm,scoring panel
+    class triage,verifier,checker,writer item
     class report good
-    class rejected bad
-    style frame fill:#ffffff,stroke:#000000,stroke-width:2px,stroke-dasharray:9 6
-    style dataset fill:#f2f2f2,stroke:#555555,stroke-width:3px
-    style analysers fill:#f2f2f2,stroke:#555555,stroke-width:3px
-    style alone fill:#f2f2f2,stroke:#555555,stroke-width:3px
-    style agents fill:#f2f2f2,stroke:#555555,stroke-width:3px
-    style scoring fill:#f2f2f2,stroke:#555555,stroke-width:3px
+    style agents fill:#f2f2f2,stroke:#555555,stroke-width:2px,color:#000000
+    linkStyle default stroke:#8c8c8c,stroke-width:1.5px,color:#000000
 ```
+
+The verifier's tools run in a container with no network, 2 GB of memory and 256 processes. Every agent can reject a bug, and the run keeps the stage and the reason.
 
 ## What is measured
 
