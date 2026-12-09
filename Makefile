@@ -14,7 +14,7 @@ test:
 
 lint:
 	ruff check .
-	shellcheck analyzers/*.sh agent-eval/*.sh agent-eval/tools/*.sh scripts/*.sh
+	shellcheck analyzers/*.sh scripts/*.sh
 
 analyzers-image:
 	$(CONTAINER) build -f analyzers/Dockerfile -t $(ANALYZERS_IMAGE) .

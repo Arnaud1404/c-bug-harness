@@ -38,7 +38,6 @@ Each agent is one file in `agents/`: a header giving its tools and turn limit, t
   - `fetch.sh`: CASTLE at a fixed commit, plus the model files checked against `models.lock`;
   - `serve.sh`: `llama-server` in Docker;
   - `check_proposal.py`: checks that the proposal cites only tracked files and the numbers in the code.
-- `agent-eval/`: an Antigravity CLI smoke test, kept for a later Gemini run.
 
 ## Run
 
