@@ -12,7 +12,7 @@ IMAGE = os.environ.get("ANALYZERS_IMAGE", "c-bug-harness-analyzers")
 REPO = Path(__file__).resolve().parent.parent
 # The model picks the inputs of untrusted C. ASan reserves its shadow memory
 # without touching it, so the cap applies to what the program really uses.
-TOOL_LIMITS = ["--memory", "2g", "--pids-limit", "256"]
+TOOL_LIMITS = ["--memory", "2g", "--memory-swap", "2g", "--pids-limit", "256"]
 
 
 def command(workdir: Path, argv: list[str], limits: list[str] | None = None) -> list[str]:

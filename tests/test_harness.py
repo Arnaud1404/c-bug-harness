@@ -142,7 +142,9 @@ def test_only_model_tool_containers_get_the_memory_and_process_cap(monkeypatch, 
     docker.capture(tmp_path, ["true"], timeout=1)
     docker.run(tmp_path, ["true"])
     assert argvs[0][:5] == ["docker", "run", "--rm", "--network", "none"]
-    assert "--memory" in argvs[0] and "--pids-limit" in argvs[0]
+    # Without --memory-swap equal to --memory, Docker adds as much again in swap.
+    assert argvs[0][argvs[0].index("--memory-swap") + 1] == argvs[0][argvs[0].index("--memory") + 1]
+    assert "--pids-limit" in argvs[0]
     assert "--memory" not in argvs[1]
 
 
