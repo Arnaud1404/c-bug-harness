@@ -13,3 +13,7 @@ These are the prompts that shaped this repository, taken from the Claude Code se
 - "What does c-secure-build have to do with all that? We only have a few checkers, running on a small shell with planted bugs. Judge if it's worth having a separate repo for that." This led to this repository.
 - "Do not implement the actual proposition, just make an updated version in its own repo." The model runs were stopped at that point. Only the code the proposal cites was kept.
 - "Find good research about making such agentic pipelines, especially on C code", then "just document which ones are worth taking inspiration from for the build, quote them". This produced `docs/related-work.md`.
+
+## 9 December 2026: strict loop rules
+
+- "Check numerics, implement strict rules about the agentic loop, make sure everything is OK", with the smallest change that does the job. Claude Code moved the loop's conventions into code with a test each: header check, 3 tool calls per turn, no rerun of an identical call, error replies for malformed calls, memory and process caps on tool containers, triage lines bounded to the program. The same pass found that unparsed answers of the model-alone condition were not counted as invalid, and fixed it.
