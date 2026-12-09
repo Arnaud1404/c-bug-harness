@@ -1,4 +1,4 @@
-"""The harness on one program: analysers -> triage -> verifier <-> checker -> writer.
+"""The harness on one program: analysers -> triage -> verifier <-> checker -> writer -> REPORT.md.
 
 Each stage's output is kept, so one run scores the gain of every stage.
 Findings rejected by triage, the verifier or the checker go to "rejected"
@@ -158,4 +158,5 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
             "counts": {"findings": len(findings), "triage": len(stages["triage"]),
                        "verifier": len(stages["verifier"]), "accepted": len(stages["checker"])},
         }, indent=1), {}, trace, temperature=temperature)
+        (workdir / "REPORT.md").write_text(stages["report"], encoding="utf-8")
     return stages

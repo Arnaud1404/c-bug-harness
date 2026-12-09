@@ -447,6 +447,13 @@ def test_triage_bug_outside_the_program_or_repeated_is_rejected_before_the_verif
     assert rejected_lines == [("harness", 0), ("harness", 2), ("harness", 99), ("verifier", 2)]
 
 
+def test_writer_answer_is_written_to_report_md(monkeypatch, tmp_path):
+    answers = {"triage": '{"bugs": [], "rejected": []}', "writer": "# t.c\n\nNo bug accepted."}
+    monkeypatch.setattr(pipeline, "run_agent", lambda name, *a, **kw: answers[name])
+    pipeline.run_program({"name": "t.c", "code": TEN_LINES, "compile": "gcc t.c -o t"}, [], tmp_path, [])
+    assert (tmp_path / "REPORT.md").read_text(encoding="utf-8") == answers["writer"]
+
+
 def test_invalid_triage_answer_counts_as_empty(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "run_agent", lambda *a, **kw: "I think line 4 is bad")
     stages = pipeline.run_program({"name": "t.c", "code": "", "compile": "gcc t.c -o t"}, [], tmp_path, [],
