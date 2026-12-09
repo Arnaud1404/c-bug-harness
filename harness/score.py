@@ -51,9 +51,16 @@ def invalid_count(records: list[dict]) -> int:
             elif "invalid" in stages:
                 total += 1
             continue
-        for call in record.get("trace", []):
-            if call.get("error"):
-                total += 1
+        if "answer" not in record:
+            continue
+        # castle.parse_llm_report reads no JSON list as no finding; for the model it is an invalid answer.
+        match = castle.JSON_BLOCK.search(record["answer"])
+        try:
+            valid = match is not None and isinstance(json.loads(match.group("json")), list)
+        except json.JSONDecodeError:
+            valid = False
+        if not valid:
+            total += 1
     return total
 
 

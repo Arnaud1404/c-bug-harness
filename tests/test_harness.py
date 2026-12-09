@@ -415,6 +415,15 @@ def test_invalid_triage_answer_counts_as_empty(monkeypatch, tmp_path):
     assert stages["invalid"] == "triage" and stages["invalid_calls"] == 1 and stages["checker"] == []
 
 
+def test_llm_answer_without_a_json_list_counts_as_invalid():
+    records = [{"answer": "line 4 overflows", "trace": [{}]},
+               {"answer": "```json\n{\"line\": 4}\n```", "trace": [{}]},
+               {"answer": "", "trace": [{"error": "HTTP 400"}]},
+               {"answer": "```json\n[]\n```", "trace": [{}]},
+               {"findings": [], "trace": []}]
+    assert score.invalid_count(records) == 3
+
+
 def test_score_row_includes_precision_ci_invalid_and_split_tokens():
     groups = {125: {125}, 0: set()}
     tests = [{"vulnerable": True, "lines": [7], "cwe": 125}]
