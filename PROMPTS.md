@@ -6,7 +6,7 @@ These are the prompts that shaped this repository, taken from the Claude Code se
 
 ## From the whiteboard to a repository
 
-- "Fleury detected the AI slop because I didn't clarify the boucle agentique. He wants dedicated skills with separate agents for dedicated tasks, akin to this picture, and somewhat close to LLM council in the idea. Review the proposition and make sure everything is set up correctly. Semgrep is a bit sloppy, he knows people from Infer, he's not familiar with CodeQL."
+- "Fleury detected the AI slop because I didn't clarify the boucle agentique. He wants dedicated skills with separate agents for dedicated tasks, like this picture, and close to an LLM council in the idea. Review the proposition and make sure everything is set up correctly. Semgrep is a bit sloppy, he knows people from Infer, he's not familiar with CodeQL."
 - "Also make sure everything is actually in the repo. He flagged me when the agentic loop didn't contain any .md files."
 - The whiteboard: CASTLE, tools, triage, verifier, checker, editor/writer, `REPORT.md`, a box for rejected findings, and the models Qwen3.5:9b and Gemma4:e4b. The note: "If we can run the first 4 it's fine. The actual agentic loop, Fleury said we can put it where it's best, maybe between verifier and checker. Inspire yourself from CASTLE's way of doing schematics."
 - On the models: "Local to test actual token usage, then we check Gemini 4 Hydrogen." On the loop: "Make it all reproducible simply, even on a local machine, so maybe own Python loop."
