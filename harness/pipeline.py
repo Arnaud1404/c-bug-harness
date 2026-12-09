@@ -2,7 +2,8 @@
 
 Each stage's output is kept, so one run scores the gain of every stage.
 Findings rejected by triage, the verifier or the checker go to "rejected"
-with the stage and the reason.
+with the stage and the reason. Triage bugs on a line outside the program or
+on a line already kept go there with stage "harness", before scoring.
 """
 
 from __future__ import annotations
@@ -92,11 +93,16 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
     for item in answer["rejected"]:
         stages["rejected"].append({"stage": "triage", **item})
     bugs = []
+    lines: set[int] = set()
     for bug in answer["bugs"]:
-        if 1 <= bug["line"] <= test["code"].count("\n") + 1:
-            bugs.append(bug)
-        else:
+        if not 1 <= bug["line"] <= test["code"].count("\n") + 1:
             stages["rejected"].append({"stage": "harness", **bug, "reason": "no such line in the program"})
+        elif bug["line"] in lines:
+            # One bug per line, as the analyser union counts them.
+            stages["rejected"].append({"stage": "harness", **bug, "reason": "same line as an earlier bug"})
+        else:
+            lines.add(bug["line"])
+            bugs.append(bug)
     if len(bugs) > MAX_BUGS:
         stages["truncated_triage"] = len(bugs)
         bugs = bugs[:MAX_BUGS]
