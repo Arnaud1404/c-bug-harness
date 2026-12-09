@@ -17,7 +17,6 @@ from harness.normalize import normalize
 from harness.tools import make_tools
 
 FIXTURES = Path(__file__).parent / "fixtures"
-HEADER_KEYS = {"name", "tools", "max_turns", "prompt"}
 
 
 def agent_names() -> list[str]:
@@ -34,14 +33,19 @@ def test_the_four_board_agents_exist():
 @pytest.mark.parametrize("name", agent_names())
 def test_agent_header(name):
     agent = loop.load_agent(name)
-    assert set(agent) <= HEADER_KEYS
     assert agent["name"] == name
-    assert agent["max_turns"] >= 1
     available = make_tools(Path("."), {"name": "x.c", "compile": "gcc x.c -o x"})
     for tool in agent["tools"]:
         assert tool in available
-    if agent["tools"]:
-        assert agent["max_turns"] >= 2, "an agent with tools needs a turn to answer after them"
+
+
+@pytest.mark.parametrize("header", ["name: x\nmax_turn: 6", "name: x\ntools: build_san\nmax_turns: 1",
+                                    "name: x\nmax_turns: 0"])
+def test_load_agent_refuses_a_header_the_loop_would_misread(monkeypatch, tmp_path, header):
+    (tmp_path / "x.md").write_text(f"---\n{header}\n---\nprompt", encoding="utf-8")
+    monkeypatch.setattr(loop, "AGENTS", tmp_path)
+    with pytest.raises(ValueError):
+        loop.load_agent("x")
 
 
 def test_normalize_finds_the_use_after_free_on_line_20():

@@ -52,6 +52,9 @@ def load_agent(name: str) -> dict:
     agent = {"prompt": prompt.strip(), "tools": [], "max_turns": 1}
     for raw in header.strip().splitlines():
         key, value = raw.split(":", 1)
+        # A typo such as "max_turn" would otherwise leave the default of 1 turn.
+        if key.strip() not in ("name", "tools", "max_turns"):
+            raise ValueError(f"{name}.md: unknown header key {key.strip()!r}")
         agent[key.strip()] = value.strip()
     if isinstance(agent["tools"], str):
         tools_list = []
@@ -60,6 +63,8 @@ def load_agent(name: str) -> dict:
                 tools_list.append(t.strip())
         agent["tools"] = tools_list
     agent["max_turns"] = int(agent["max_turns"])
+    if agent["max_turns"] < (2 if agent["tools"] else 1):
+        raise ValueError(f"{name}.md: max_turns {agent['max_turns']} leaves no turn to answer")
     return agent
 
 
