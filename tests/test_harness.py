@@ -314,6 +314,20 @@ def test_loop_reruns_a_call_whose_first_try_failed(server):
     assert server.seen[3]["messages"][-1]["content"] == "exit 1\nERROR: AddressSanitizer"
 
 
+def test_loop_cap_counts_only_calls_that_run(server):
+    calls = ["not a call", {"id": "x", "type": "function", "function": {"name": "run_input", "arguments": "{"}}]
+    for i in range(loop.MAX_CALLS_PER_TURN):
+        calls.append({"id": f"c{i}", "type": "function",
+                      "function": {"name": "run_input", "arguments": json.dumps({"args": [str(i)], "stdin": ""})}})
+    server.replies = [reply(calls=calls), reply('{"verdict": "refuted"}')]
+    ran = []
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, lambda args, stdin: ran.append(args) or "exit 0")}
+    loop.run_agent("verifier", "task", tools, [])
+    assert len(ran) == loop.MAX_CALLS_PER_TURN
+    assert server.seen[1]["messages"][-len(calls)]["content"].startswith("error:")
+
+
 def test_last_turn_offers_no_tools_and_keeps_tool_role_order(server):
     call = {"id": "c", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
     max_turns = loop.load_agent("verifier")["max_turns"]

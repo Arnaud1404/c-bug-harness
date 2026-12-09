@@ -153,8 +153,11 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
         if not calls or last:
             return message.get("content") or ""
         messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
-        for index, call in enumerate(calls):
+        ran = 0
+        for call in calls:
             # Model output is untrusted: every call gets one tool reply, and a bad call gets an error, never a crash.
+            if not isinstance(call, dict):
+                call = {}
             fn = call.get("function")
             tool = fn.get("name") if isinstance(fn, dict) else None
             try:
@@ -162,14 +165,15 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
             except (json.JSONDecodeError, TypeError):
                 arguments = None
             key = json.dumps([tool, arguments], sort_keys=True)
-            if index >= MAX_CALLS_PER_TURN:
-                output = f"error: at most {MAX_CALLS_PER_TURN} tool calls per turn, this one was not run"
-            elif tool not in agent["tools"] or not isinstance(arguments, dict):
+            if tool not in agent["tools"] or not isinstance(arguments, dict):
                 output = f"error: no tool {tool} with those arguments"
             elif key in done:
                 # Small models loop on one call; a rerun would spend a container and a turn for the same output.
                 output = "error: same call as an earlier one, its output is above; change the input or answer"
+            elif ran >= MAX_CALLS_PER_TURN:
+                output = f"error: at most {MAX_CALLS_PER_TURN} tool calls per turn, this one was not run"
             else:
+                ran += 1
                 try:
                     output = tools[tool][1](**arguments)
                 except (TypeError, ValueError) as exc:
