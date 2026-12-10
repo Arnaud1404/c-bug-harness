@@ -14,7 +14,6 @@ from pathlib import Path
 CWE = re.compile(r"CWE-(\d+)")
 # file.c:LINE:COL: warning: MESSAGE, as printed by GCC and by scan-build.
 DIAG = re.compile(r"^[^:\s]+\.c:(\d+):\d+: warning: (.*)$")
-EVA_ALARM = re.compile(r"^\[eva:alarm\] [^:]+\.c:(\d+): Warning:")
 ESBMC_FILE = re.compile(r"file \S+ line (\d+)")
 STARVATION_TYPES = {
     "DEADLOCK",
@@ -110,16 +109,6 @@ def esbmc(path: Path) -> list[dict]:
     return found
 
 
-def eva(path: Path) -> list[dict]:
-    found = []
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    for i, raw in enumerate(lines):
-        match = EVA_ALARM.match(raw)
-        if match:
-            text = lines[i + 1].strip() if i + 1 < len(lines) else ""
-            found.append(finding("frama-c-eva", int(match.group(1)), text, 0))
-    return found
-
 
 # tool name in OUT/status -> (report file, parser)
 PARSERS = {
@@ -130,7 +119,6 @@ PARSERS = {
     "gcc-fanalyzer-taint": ("gcc-fanalyzer-taint.txt", lambda p: diagnostics("gcc-fanalyzer-taint", p)),
     "infer": ("infer.json", infer),
     "esbmc": ("esbmc.log", esbmc),
-    "frama-c-eva": ("frama-c-eva.log", eva),
 }
 
 # Individual analyser rows printed by harness.score (infer-liveness is reported separately).
@@ -143,7 +131,6 @@ SCORED_TOOLS = [
     "infer-pulse",
     "infer-starvation",
     "esbmc",
-    "frama-c-eva",
 ]
 
 

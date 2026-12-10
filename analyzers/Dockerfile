@@ -57,39 +57,13 @@ RUN mkdir /tmp/cppcheck && tar -xzf /tmp/cppcheck.tar.gz -C /tmp/cppcheck --stri
  && cmake --build /tmp/cppcheck/build -j2 \
  && cmake --install /tmp/cppcheck/build
 
-FROM apt-base AS framac
-RUN apt-get install -y --no-install-recommends \
-        gcc=4:15.2.0-5ubuntu1 \
-        git=1:2.55.0-1ubuntu1.1 \
-        graphviz=14.1.2-1ubuntu2 \
-        libc6-dev=2.44-1ubuntu2.1 \
-        libgmp-dev=2:6.3.0+dfsg-5ubuntu2 \
-        make=4.4.1-3 \
-        ocaml=5.4.1-1ubuntu1 \
-        opam=2.5.2-1 \
-        patch=2.8-2build1 \
-        pkg-config=2.5.1-4 \
-        unzip=6.0-31ubuntu1 \
-        autoconf=2.73-2 \
-        zlib1g-dev=1:1.3.dfsg+really1.3.2-3ubuntu1.1
-# opam-repository pinned to a commit, so the dependency solve is the same on rebuild.
-ENV OPAMROOT=/opt/opam OPAMYES=1 OPAMJOBS=2
-RUN opam init --bare --disable-sandboxing --no-setup default \
-        git+https://github.com/ocaml/opam-repository.git#a305f52d0c9f1a98fb88f5fa4c4d2583ddbdbf0b \
- && opam switch create fc ocaml-system \
- && opam install --switch=fc frama-c.33.0 \
- && opam clean --all-switches --download-cache --logs --repo-cache \
- && rm -rf /opt/opam/fc/.opam-switch/sources /opt/opam/fc/doc /opt/opam/fc/man
-
 FROM apt-base
 # CASTLE programs link against sqlite3, MySQL, curl and OpenSSL, so their
 # headers must be present for the tools that compile the file.
 RUN apt-get install -y --no-install-recommends \
         gcc-16=16.2.0-3ubuntu1 \
-        graphviz=14.1.2-1ubuntu2 \
         libc6-dev=2.44-1ubuntu2.1 \
         libcurl4-openssl-dev=8.20.0-2ubuntu11.1 \
-        libgmp-dev=2:6.3.0+dfsg-5ubuntu2 \
         libmysqlclient-dev=9.7.4-0ubuntu0.26.10.1 \
         libsqlite3-dev=3.53.4-2 \
         libssl-dev=4.0.3-1ubuntu1 \
@@ -104,7 +78,6 @@ COPY --from=fetch /opt/llvm /opt/llvm
 COPY --from=fetch /opt/infer /opt/infer
 COPY --from=fetch /opt/esbmc /opt/esbmc
 COPY --from=cppcheck /opt/cppcheck /opt/cppcheck
-COPY --from=framac /opt/opam/fc /opt/opam/fc
 
 COPY analyzers/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/scanners \
@@ -112,9 +85,7 @@ RUN python3 -m venv /opt/scanners \
  && rm /tmp/requirements.txt
 
 # Runs as the caller's uid, which has no home directory in the image.
-ENV PATH=/opt/scanners/bin:/opt/llvm/bin:/opt/cppcheck/bin:/opt/infer/bin:/opt/esbmc/bin:/opt/opam/fc/bin:$PATH \
-    OCAMLPATH=/opt/opam/fc/lib \
-    CAML_LD_LIBRARY_PATH=/opt/opam/fc/lib/stublibs \
+ENV PATH=/opt/scanners/bin:/opt/llvm/bin:/opt/cppcheck/bin:/opt/infer/bin:/opt/esbmc/bin:$PATH \
     HOME=/tmp
 
 WORKDIR /src

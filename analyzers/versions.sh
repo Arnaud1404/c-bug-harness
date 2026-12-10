@@ -7,4 +7,3 @@ clang --version | head -1
 gcc --version | head -1
 infer --version | head -1
 esbmc --version | head -1
-printf 'frama-c %s\n' "$(frama-c -version)"

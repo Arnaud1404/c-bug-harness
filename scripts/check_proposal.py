@@ -32,7 +32,7 @@ FACTS = [
     ("\\texttt{-{}-pulse}", "analyzers/run.sh", "--pulse --liveness --starvation"),
     ("\\texttt{\\$CC}", "analyzers/run.sh", "--use-cc=gcc"),
 ]
-VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8", "33.0"]
+VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
 BANNED = ["Semgrep CE &", "exerce", "\u2014", "\u2013"]
 
 

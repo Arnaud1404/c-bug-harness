@@ -79,7 +79,5 @@ run infer sh -c 'infer run --no-progress-bar --results-dir infer-out \
 run esbmc esbmc --overflow --no-unwinding-assertions --memory-leak-check --timeout 10 \
     --multi-property "$base" --show-stacktrace
 
-# Not in CASTLE.
-run frama-c-eva frama-c -eva -eva-no-show-progress "$base" -then -report
 
 exit "$failed"

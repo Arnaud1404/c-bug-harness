@@ -6,7 +6,7 @@ Can a small AI model that runs on a laptop find more bugs in C code when it work
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "arial, sans-serif", "primaryTextColor": "#000000", "textColor": "#000000", "titleColor": "#000000", "lineColor": "#8c8c8c", "edgeLabelBackground": "#ffffff", "clusterBkg": "#f2f2f2", "clusterBorder": "#555555"}}}%%
 flowchart TB
     dataset["<b>CASTLE-C250</b><br/>150 vulnerable<br/>100 clean"]
-    analysers["<b>Analysers</b><br/>7 tools, 8 runs"]
+    analysers["<b>Analysers</b><br/>6 tools, 7 runs"]
     llm["<b>Model alone</b><br/>CASTLE prompt"]
     subgraph agents ["Model plus harness"]
         direction LR
@@ -44,7 +44,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   2. The verifier compiles the program with AddressSanitizer and UndefinedBehaviorSanitizer and runs it with inputs it picks, to show the bug happening.
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
-- **Analysers alone**: the 7 analysers with no model, as the reference.
+- **Analysers alone**: the 6 analysers with no model, as the reference.
 - **Scores**: bugs found, false positives, time, tokens, answers the harness cannot read, and the CASTLE score. The score is computed after triage, after the verifier and after the checker, so one run gives the gain of each agent.
 
 Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models.
@@ -57,7 +57,7 @@ The model never runs anything itself. `harness/loop.py` runs every tool in a con
 
 ```bash
 make test lint                    # runs without GPU, Docker or dataset
-make docker-analyzers             # builds the analyser image (6.7 GB), runs analyzers/test.sh
+make docker-analyzers             # builds the analyser image, runs analyzers/test.sh
 scripts/fetch.sh                  # CASTLE + model files
 python -m harness.analyze         # analysers on all 250 programs -> runs/raw/
 python -m harness.run analyzers

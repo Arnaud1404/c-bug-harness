@@ -56,7 +56,7 @@ def test_normalize_finds_the_use_after_free_on_line_20():
     for f in found:
         if f["line"] == 20:
             tools_on_20.add(f["tool"])
-    assert {"gcc-fanalyzer", "infer-pulse", "esbmc", "frama-c-eva"} <= tools_on_20
+    assert {"gcc-fanalyzer", "infer-pulse", "esbmc"} <= tools_on_20
     for f in found:
         if f["tool"] == "esbmc":
             assert f["cwe"] == 416

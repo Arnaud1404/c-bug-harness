@@ -55,7 +55,7 @@ def served_model() -> str:
 
 
 def union(findings: list[dict]) -> list[dict]:
-    """One finding per line across all analysers, so eight runs agreeing on a
+    """One finding per line across all analysers, so seven runs agreeing on a
     line count once, as CASTLE's tool combinations do. Prefers a finding with
     a non-zero CWE when tools collide on the same line."""
     by_line: dict[int, dict] = {}

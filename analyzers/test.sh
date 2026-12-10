@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that every analyser in the image runs to completion on the sample,
-# and that ESBMC and Frama-C EVA, the two sound-ish tools, flag its line 12.
+# and that ESBMC flags its line 12.
 # Usage: analyzers/test.sh   (inside c-bug-harness-analyzers)
 # Exits 1 if a check fails, 2 if the run itself cannot start.
 set -u
@@ -17,14 +17,12 @@ trap 'rm -rf "$out"' EXIT
 
 fail=0
 for tool in flawfinder cppcheck clang-sa gcc-fanalyzer gcc-fanalyzer-taint \
-    infer esbmc frama-c-eva; do
+    infer esbmc; do
     grep -q "^$tool " "$out/status" || { echo "FAIL: $tool did not run" >&2; fail=1; }
 done
 [ -s "$out/infer.json" ] || { echo "FAIL: infer wrote no report" >&2; fail=1; }
 grep -q 'array bounds violated.*heap_oob.c line 12' "$out/esbmc.log" \
     || { echo "FAIL: esbmc missed line 12" >&2; fail=1; }
-grep -q 'heap_oob.c:12: Warning' "$out/frama-c-eva.log" \
-    || { echo "FAIL: frama-c eva missed line 12" >&2; fail=1; }
 
-[ "$fail" -eq 0 ] && echo "analyzers: 8 runs finished, esbmc and eva flag line 12"
+[ "$fail" -eq 0 ] && echo "analyzers: 7 runs finished, esbmc flags line 12"
 exit "$fail"
