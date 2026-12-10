@@ -477,3 +477,12 @@ def test_score_row_includes_precision_ci_invalid_and_split_tokens():
                 "trace": [{"prompt_tokens": 120, "completion_tokens": 45}]}]
     line, _ = score.row("harness/demo", tests, findings, groups, records)
     assert "1.00 (21-100%)" in line and "| 2 | 120 | 45 | 3 |" in line
+
+
+def test_apt_snapshot_applies_to_every_install():
+    # `apt-get update --snapshot` alone leaves later installs on the live lists,
+    # so the pinned versions break as soon as the archive moves on.
+    dockerfile = (Path(__file__).parent.parent / "analyzers" / "Dockerfile").read_text()
+    assert "/etc/apt/apt.conf.d/" in dockerfile
+    assert 'APT::Snapshot \\"$SNAPSHOT\\";' in dockerfile
+    assert '--snapshot "$SNAPSHOT"' not in dockerfile

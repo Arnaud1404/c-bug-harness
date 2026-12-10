@@ -10,9 +10,12 @@ FROM ${BASE} AS apt-base
 ARG SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
 # The snapshot is HTTPS-only, so ca-certificates comes from the live archive.
+# APT::Snapshot goes in the config, not on the command line: --snapshot on
+# update alone leaves later installs resolving against the live archive lists.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
- && apt-get update --error-on=any --snapshot "$SNAPSHOT"
+ && echo "APT::Snapshot \"$SNAPSHOT\";" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update --error-on=any
 
 FROM apt-base AS fetch
 RUN apt-get install -y --no-install-recommends \
