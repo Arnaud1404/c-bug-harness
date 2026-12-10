@@ -22,3 +22,7 @@ These are the prompts that shaped this repository, taken from the Claude Code se
 ## Spec check and cleanup
 
 - "Check c bug harness, make sure it follows Fleury's spec, strip all unnecessary code, make the TLDR the README, include a CASTLE-style diagram in it." Against the whiteboard, the writer's report was only kept in the run JSON, so the harness now writes `REPORT.md`. Claude Code removed the unused Antigravity smoke test and the unused per-CWE counts above 1, and merged the two copies of the model call code. The one-page summary became the README, with a Mermaid diagram laid out like the CASTLE framework figure.
+
+## Analyser image CI
+
+- "The analyzer image job fails on 503 errors from snapshot.ubuntu.com. Check the snapshot answers, rerun the failed job, watch it." The 503 was gone, but the job then failed on pinned versions missing. Reproduced locally: `apt-get update --snapshot` only applied the snapshot to that update, so every install resolved against the live archive and broke when the archive moved on. The snapshot now goes in the apt config, with a test.
