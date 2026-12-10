@@ -486,3 +486,12 @@ def test_apt_snapshot_applies_to_every_install():
     assert "/etc/apt/apt.conf.d/" in dockerfile
     assert 'APT::Snapshot \\"$SNAPSHOT\\";' in dockerfile
     assert '--snapshot "$SNAPSHOT"' not in dockerfile
+
+
+def test_apt_retries_before_first_fetch():
+    # snapshot.ubuntu.com answers 500/503 on single .deb files under load, and
+    # apt's default retry count ran out during a 10-minute CI install.
+    dockerfile = (Path(__file__).parent.parent / "analyzers" / "Dockerfile").read_text()
+    retries = dockerfile.find('Acquire::Retries \\"10\\";')
+    assert retries != -1
+    assert retries < dockerfile.find("apt-get update")

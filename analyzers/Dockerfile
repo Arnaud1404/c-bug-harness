@@ -12,7 +12,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # The snapshot is HTTPS-only, so ca-certificates comes from the live archive.
 # APT::Snapshot goes in the config, not on the command line: --snapshot on
 # update alone leaves later installs resolving against the live archive lists.
-RUN apt-get update \
+# The snapshot server drops single files with 500/503 under load: retry more.
+RUN echo "Acquire::Retries \"10\";" > /etc/apt/apt.conf.d/50retries \
+ && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && echo "APT::Snapshot \"$SNAPSHOT\";" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update --error-on=any
