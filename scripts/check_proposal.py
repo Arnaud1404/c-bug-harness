@@ -28,6 +28,7 @@ FACTS = [
     ("Q4\\_K\\_M", "models.lock", "Qwen3.5-9B-Q4_K_M.gguf"),
     ("Q4\\_0", "models.lock", "gemma-4-E4B-it-Q4_0.gguf"),
     ("\\texttt{c7391c9}", "scripts/fetch.sh", "c7391c9"),
+    ("\\texttt{a76fcfb}", "harness/castle.py", "a76fcfb"),
     ("-fanalyzer-checker=taint", "analyzers/run.sh", "-fanalyzer-checker=taint"),
     ("\\texttt{-{}-pulse}", "analyzers/run.sh", "--pulse --liveness --starvation"),
     ("\\texttt{\\$CC}", "analyzers/run.sh", "--use-cc=gcc"),

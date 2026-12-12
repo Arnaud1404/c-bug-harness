@@ -6,7 +6,7 @@ Instructions for coding agents working in this repository. Humans: see `README.m
 
 - A measurement of a C bug-finding agent harness against a fixed model, on CASTLE-C250. The work proposal is `proposal/proposition.tex`, in French, for the Numerics course tutor.
 - `agents/*.md` are the agent prompts. A header of `key: value` lines (`name`, `tools`, `max_turns`) sits between `---` fences, and `harness/loop.py` reads it.
-- `harness/castle.py` ports CASTLE-Source (commit 765376e). Keep its scoring as written, quirks included, so the numbers stay comparable with the paper.
+- `harness/castle.py` ports CASTLE-Source at `a76fcfb` (which fixed the `tps > 0` Top-25 bonus bug), with `judge()` guarded by `test["vulnerable"]` so findings on clean programs always count as `fp` (never `tp`).
 
 ## Commands
 

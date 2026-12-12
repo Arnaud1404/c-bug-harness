@@ -45,7 +45,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
 - **Analysers alone**: the 6 analysers with no model, as the reference.
-- **Scores**: bugs found, false positives, time, tokens, answers the harness cannot read, and the CASTLE score. The score is computed after triage, after the verifier and after the checker, so one run gives the gain of each agent.
+- **Scores**: precision, recall, F1, false-positive rate (FPR) on clean programs, CASTLE score, time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent.
 
 Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models.
 
@@ -64,6 +64,8 @@ python -m harness.run analyzers
 scripts/serve.sh qwen3.5-9b
 python -m harness.run llm     --label qwen3.5-9b-t0 --temperature 0 --pilot
 python -m harness.run harness --label qwen3.5-9b-t0 --temperature 0 --pilot
+python -m harness.mutate --out runs/mutated --pilot
+CASTLE_DIR=runs/mutated python -m harness.run llm --label qwen3.5-9b-mut --temperature 0 --pilot
 python -m harness.score
 python scripts/check_proposal.py  # the proposal cites only tracked files and the numbers in the code
 ```
@@ -75,11 +77,12 @@ python scripts/check_proposal.py  # the proposal cites only tracked files and th
 - `agents/`: the four prompts. A header gives each agent its tools and turn limit.
 - `harness/loop.py` runs one agent, `harness/pipeline.py` chains them, `harness/tools.py` holds the two verifier tools.
 - `harness/castle.py`: the CASTLE answer parser and score, ported from CASTLE-Source.
+- `harness/mutate.py`: writes a semantics-preserving renamed and line-shifted copy of CASTLE for contamination checks.
 - `analyzers/`: the analyser image, with versions and flags in `analyzers/README.md`.
 
 ## Status and limits
 
 - Tested: `tests/test_harness.py` runs the loop against a scripted server and covers the verifier and checker rounds. `analyzers/test.sh` passes in the image, and the two verifier tools ran on a real CASTLE program.
 - Not run yet: `scripts/serve.sh`, any model run, and the analyser pass over the 250 programs.
-- The CASTLE score keeps one quirk of the original notebook: after the first true positive, every Top 25 program earns its bonus, found or not (see `harness/castle.score`).
+- Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for these two models at this quantisation.
