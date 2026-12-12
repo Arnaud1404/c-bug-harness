@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from harness import analyze, castle, docker, loop, pipeline, run, score
+from harness import analyze, castle, docker, loop, mutate, pipeline, run, score
 from harness.normalize import infer as parse_infer
 from harness.normalize import normalize
 from harness.tools import make_tools
@@ -113,9 +113,55 @@ def test_castle_judge_and_score():
     assert by_cwe["tp"] == 1
     style_only = castle.judge(clean, [{"line": 3, "cwe": 0, "severity": "style"}], groups)
     assert style_only == {"tp": 0, "fp": 0, "tn": 1, "fn": 0}
+    # Clean program with matching CWE must still be a false positive, never a TP.
+    clean_fp = castle.judge(clean, [{"line": 3, "cwe": 125, "severity": "high"}], groups)
+    assert clean_fp == {"tp": 0, "fp": 1, "tn": 0, "fn": 0}
     # 5 per tp, -1 per fp, 2 per tn; CWE-125 is 6th in the Top 25: bonus 5 - 5 // 5 = 4.
-    # The clean program earns the bonus too, as in charts.ipynb (see castle.score).
-    assert castle.score([vulnerable, clean], [hit, style_only])["score"] == 5 - 1 + 2 + 4 + 4
+    # Only the found vulnerable Top-25 program earns the bonus (CASTLE-Source@a76fcfb).
+    assert castle.score([vulnerable, clean], [hit, style_only])["score"] == 5 - 1 + 2 + 4
+
+
+def test_castle_judge_clean_program_never_scores_tp():
+    groups = {125: {125, 119}, 0: set()}
+    clean = {"vulnerable": False, "lines": [], "cwe": 125}
+    assert castle.judge(clean, [], groups) == {"tp": 0, "fp": 0, "tn": 1, "fn": 0}
+    assert castle.judge(clean, [{"line": 5, "cwe": 125, "severity": "error"}], groups) == {
+        "tp": 0, "fp": 1, "tn": 0, "fn": 0,
+    }
+    assert castle.judge(clean, [{"line": 5, "cwe": 476, "severity": "warning"}], groups) == {
+        "tp": 0, "fp": 1, "tn": 0, "fn": 0,
+    }
+    multi = [
+        {"line": 5, "cwe": 125, "severity": "high"},
+        {"line": 6, "cwe": 119, "severity": "medium"},
+        {"line": 7, "cwe": 0, "severity": "style"},
+    ]
+    assert castle.judge(clean, multi, groups) == {"tp": 0, "fp": 2, "tn": 0, "fn": 0}
+
+
+def test_castle_score_top25_bonus_requires_per_program_tp():
+    vuln_found = {"vulnerable": True, "lines": [7], "cwe": 125}
+    vuln_missed = {"vulnerable": True, "lines": [9], "cwe": 787}
+    clean_top25 = {"vulnerable": False, "lines": [], "cwe": 787}
+    res_found = {"tp": 1, "fp": 0, "tn": 0, "fn": 0}
+    res_missed = {"tp": 0, "fp": 0, "tn": 0, "fn": 1}
+    res_clean = {"tp": 0, "fp": 0, "tn": 1, "fn": 0}
+    scored = castle.score([vuln_found, vuln_missed, clean_top25], [res_found, res_missed, res_clean])
+    # Only vuln_found (CWE-125, index 5 -> bonus 4) gets the Top-25 bonus; vuln_missed and clean_top25 do not.
+    assert scored["bonus"] == 4
+    assert scored["score"] == 5 + 2 + 4
+
+
+def test_castle_sanitizer_cwes_is_12_of_25():
+    all_25 = frozenset({
+        22, 78, 89, 125, 134, 190, 253, 327, 362, 369, 401, 415, 416,
+        476, 522, 617, 628, 674, 761, 770, 787, 798, 822, 835, 843,
+    })
+    assert len(castle.SANITIZER_CWES) == 12
+    assert castle.SANITIZER_CWES.issubset(all_25)
+    assert castle.is_sanitizer_cwe(416) is True
+    assert castle.is_sanitizer_cwe(401) is False
+    assert castle.is_sanitizer_cwe(22) is False
 
 
 def test_parse_json_handles_multiple_fences_and_trailing_bare_json():
@@ -485,14 +531,97 @@ def test_llm_answer_without_a_json_list_counts_as_invalid():
     assert score.invalid_count(records) == 4
 
 
-def test_score_row_includes_precision_ci_invalid_and_split_tokens():
+def test_score_row_includes_precision_ci_fpr_invalid_and_split_tokens():
     groups = {125: {125}, 0: set()}
-    tests = [{"vulnerable": True, "lines": [7], "cwe": 125}]
-    findings = [[{"line": 7, "cwe": 125, "severity": ""}]]
+    tests = [
+        {"vulnerable": True, "lines": [7], "cwe": 125},
+        {"vulnerable": False, "lines": [], "cwe": 125},
+        {"vulnerable": False, "lines": [], "cwe": 125},
+    ]
+    findings = [
+        [{"line": 7, "cwe": 125, "severity": ""}],
+        [{"line": 3, "cwe": 125, "severity": ""}],
+        [],
+    ]
     records = [{"seconds": 3.0, "stages": {"invalid_calls": 2},
                 "trace": [{"prompt_tokens": 120, "completion_tokens": 45}]}]
     line, _ = score.row("harness/demo", tests, findings, groups, records)
-    assert "1.00 (21-100%)" in line and "| 2 | 120 | 45 | 3 |" in line
+    cells = []
+    for part in line.strip("|").split("|"):
+        cells.append(part.strip())
+    # run | programs | TP | FN | FP | TN | precision | recall | F1 | FPR | CASTLE score | invalid | prompt | compl | s
+    assert cells[0] == "harness/demo"
+    assert cells[1:6] == ["3", "1", "0", "1", "1"]
+    assert cells[6] == "0.50 (9-91%)"
+    assert cells[7] == "1.00 (21-100%)"
+    assert cells[8] == "0.67"
+    assert cells[9] == "0.50"
+    assert cells[10] == "10"  # 5*1 - 1*1 + 2*1 + bonus 4
+    assert cells[11:] == ["2", "120", "45", "3"]
+    # When there are no clean programs, FPR is n/a.
+    no_clean_line, _ = score.row("harness/vuln", [tests[0]], [findings[0]], groups, records)
+    assert "| n/a | 9 |" in no_clean_line
+
+
+def test_score_main_prints_stratified_tables_fpr_and_mcnemar(monkeypatch, tmp_path, capsys):
+    dataset = {
+        "cwes": {
+            "125": {"children": [], "parents": []},
+            "22": {"children": [], "parents": []},
+        },
+        "tests": [
+            {"id": "125-1", "cwe": 125, "vulnerable": True, "lines": [7]},
+            {"id": "125-2", "cwe": 125, "vulnerable": False, "lines": []},
+            {"id": "22-1", "cwe": 22, "vulnerable": True, "lines": [10]},
+            {"id": "22-2", "cwe": 22, "vulnerable": False, "lines": []},
+        ],
+    }
+    llm_dir = tmp_path / "runs" / "llm" / "demo"
+    harness_dir = tmp_path / "runs" / "harness" / "demo"
+    llm_dir.mkdir(parents=True)
+    harness_dir.mkdir(parents=True)
+    llm_records = {
+        "125-1": {"id": "125-1", "answer": "```json\n[]\n```", "findings": [], "trace": [], "seconds": 1.0},
+        "125-2": {"id": "125-2", "answer": "```json\n[]\n```", "findings": [], "trace": [], "seconds": 1.0},
+        "22-1": {"id": "22-1", "answer": "```json\n[]\n```",
+                 "findings": [{"line": 10, "cwe": 22, "severity": "high"}], "trace": [], "seconds": 1.0},
+        "22-2": {"id": "22-2", "answer": "```json\n[]\n```", "findings": [], "trace": [], "seconds": 1.0},
+    }
+    harness_records = {
+        "125-1": {"id": "125-1", "stages": {"triage": [], "verifier": [], "checker": [{"line": 7, "cwe": 125}]},
+                  "findings": [{"line": 7, "cwe": 125, "severity": ""}], "trace": [], "seconds": 2.0},
+        "125-2": {"id": "125-2", "stages": {"triage": [], "verifier": [], "checker": []},
+                  "findings": [], "trace": [], "seconds": 2.0},
+        "22-1": {"id": "22-1", "stages": {"triage": [], "verifier": [], "checker": []},
+                 "findings": [], "trace": [], "seconds": 2.0},
+        "22-2": {"id": "22-2", "stages": {"triage": [], "verifier": [], "checker": [{"line": 4, "cwe": 22}]},
+                 "findings": [{"line": 4, "cwe": 22, "severity": ""}], "trace": [], "seconds": 2.0},
+    }
+    for pid, rec in llm_records.items():
+        (llm_dir / f"{pid}.json").write_text(json.dumps(rec), encoding="utf-8")
+    for pid, rec in harness_records.items():
+        (harness_dir / f"{pid}.json").write_text(json.dumps(rec), encoding="utf-8")
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(score, "RUNS", tmp_path / "runs")
+    assert score.main() == 0
+    out = capsys.readouterr().out
+    assert "## All CWEs" in out
+    assert "## Sanitizer-observable CWEs" in out
+    assert "## Non-sanitizer CWEs" in out
+    assert "| FPR | CASTLE score |" in out
+    assert "McNemar demo (all): n=2, harness only 1, llm only 1" in out
+    assert "McNemar demo (sanitizer): n=1, harness only 1, llm only 0" in out
+    assert "McNemar demo (non-sanitizer): n=1, harness only 0, llm only 1" in out
+    # When only sanitizer CWEs are present, the Non-sanitizer section is omitted.
+    (llm_dir / "22-1.json").unlink()
+    (llm_dir / "22-2.json").unlink()
+    (harness_dir / "22-1.json").unlink()
+    (harness_dir / "22-2.json").unlink()
+    assert score.main() == 0
+    san_only_out = capsys.readouterr().out
+    assert "## All CWEs" in san_only_out
+    assert "## Sanitizer-observable CWEs" in san_only_out
+    assert "## Non-sanitizer CWEs" not in san_only_out
 
 
 def test_apt_snapshot_applies_to_every_install():
@@ -752,3 +881,80 @@ def test_normalize_parses_clang_sa_and_gcc_fanalyzer_taint(tmp_path):
         by_tool[item["tool"]] = item
     assert by_tool["clang-sa"]["line"] == 8 and by_tool["clang-sa"]["cwe"] == 0
     assert by_tool["gcc-fanalyzer-taint"]["line"] == 11 and by_tool["gcc-fanalyzer-taint"]["cwe"] == 125
+
+
+def test_mutate_strips_comments_preserves_lines_and_renames_safely():
+    code = (
+        "#include <stdio.h>\n"
+        "typedef struct {\n"
+        "    int secret_field;\n"
+        "} Item;\n"
+        "/* multi-line\n"
+        "   spoiler comment */\n"
+        "int helper_fn(Item *item) {\n"
+        "    int local_val = item->secret_field; // spoiler\n"
+        '    printf("helper_fn local_val %d\\n", local_val);\n'
+        "    return local_val;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    Item obj = {1};\n"
+        "    int copy = obj.secret_field;\n"
+        "    return helper_fn(&obj) + copy;\n"
+        "}\n"
+    )
+    mutated = mutate.mutate_code(code)
+    orig_lines = code.split("\n")
+    mut_lines = mutated.split("\n")
+    assert len(mut_lines) == len(orig_lines) + mutate.LINE_SHIFT
+    assert "spoiler" not in mutated
+    assert "#include <stdio.h>" in mutated
+    assert "int main(void)" in mutated
+    assert "item->secret_field" not in mutated
+    assert "->secret_field" in mutated
+    assert "obj.secret_field" not in mutated
+    assert ".secret_field" in mutated
+    assert "int helper_fn(" not in mutated
+    assert "fn_1(" in mutated
+    assert "local_val" not in mutated.replace('"helper_fn local_val %d\\n"', "")
+    assert '"helper_fn local_val %d\\n"' in mutated
+    # Line 8 in original (`int local_val = ...`) lands on line 8 + LINE_SHIFT.
+    shifted_line = mut_lines[8 + mutate.LINE_SHIFT - 1]
+    assert "->secret_field" in shifted_line and "//" not in shifted_line
+
+
+def test_mutate_cli_writes_loadable_castle_dir(monkeypatch, tmp_path):
+    code = (
+        "#include <stdio.h>\n"
+        "int main(void) {\n"
+        "    int arr[2] = {0, 1};\n"
+        "    return arr[2]; // oob\n"
+        "}\n"
+    )
+    dataset = {
+        "dataset": "CASTLE-C250",
+        "cwes": {"125": {"children": [], "parents": []}},
+        "prompt": "Find bugs.",
+        "tests": [
+            {"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True,
+             "lines": [4], "code": code, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"},
+            {"id": "125-2", "name": "CASTLE-125-2.c", "cwe": 125, "vulnerable": False,
+             "lines": [], "code": "#include <stdio.h>\nint main(void) { return 0; }\n",
+             "compile": "gcc CASTLE-125-2.c -o CASTLE-125-2"},
+        ],
+    }
+    out_dir = tmp_path / "mutated"
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(sys, "argv", ["mutate", "--out", str(out_dir)])
+    assert mutate.main() == 0
+    monkeypatch.undo()
+    monkeypatch.setattr(castle, "CASTLE_DIR", out_dir)
+    reloaded = castle.load()
+    assert len(reloaded["tests"]) == 2
+    t0 = reloaded["tests"][0]
+    t1 = reloaded["tests"][1]
+    assert t0["lines"] == [4 + mutate.LINE_SHIFT]
+    assert t1["lines"] == []
+    assert "oob" not in t0["code"]
+    disk_bytes = (out_dir / "datasets" / "CASTLE-C250" / "CASTLE-125-1.c").read_bytes()
+    assert b"\r\n" not in disk_bytes
+    assert disk_bytes.decode("utf-8") == t0["code"]

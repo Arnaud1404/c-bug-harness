@@ -1,10 +1,12 @@
-"""Scores every run under runs/ and prints one Markdown table.
+"""Scores every run under runs/ and prints Markdown tables.
 
-One row per analyser (with Infer split by checker), per condition and model,
-and per harness stage. Precision and recall carry 95% Wilson intervals, prompt
-and completion tokens are listed separately, and invalid responses are counted.
+Prints All CWEs, plus Sanitizer-observable and Non-sanitizer CWE tables when
+populated. One row per analyser (with Infer split by checker), per condition
+and model, and per harness stage. Precision and recall carry 95% Wilson
+intervals, FPR reports false-positive rate on clean programs, prompt and
+completion tokens are listed separately, and invalid responses are counted.
 For each model, McNemar's exact test compares "llm" with the harness on the
-vulnerable programs both runs cover.
+paired vulnerable programs in each table.
 
   python -m harness.score
 """
@@ -14,10 +16,17 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections.abc import Callable
 
 from harness import castle
 from harness.analyze import RUNS
 from harness.normalize import SCORED_TOOLS
+
+TABLE_HEADER = (
+    "| run | programs | TP | FN | FP | TN | precision (95% CI) | recall (95% CI) | F1 | FPR "
+    "| CASTLE score | invalid | prompt tok | compl tok | s |"
+)
+TABLE_SEP = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> str:
@@ -75,6 +84,11 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
     precision = s["tp"] / (s["tp"] + s["fp"]) if s["tp"] + s["fp"] else 0.0
     recall = s["tp"] / (s["tp"] + s["fn"]) if s["tp"] + s["fn"] else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    clean_n = 0
+    for test in tests:
+        if not test["vulnerable"]:
+            clean_n += 1
+    fpr = f"{(clean_n - s['tn']) / clean_n:.2f}" if clean_n else "n/a"
     prompt_tokens = 0
     completion_tokens = 0
     seconds = 0.0
@@ -84,29 +98,24 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
             prompt_tokens += call.get("prompt_tokens", 0)
             completion_tokens += call.get("completion_tokens", 0)
     invalids = invalid_count(records)
-    line = (f"| {name} | {len(tests)} | {s['score']} | {s['tp']} | {s['fn']} | {s['fp']} | {s['tn']} | "
-            f"{precision:.2f} ({wilson(s['tp'], s['tp'] + s['fp'])}) | "
-            f"{recall:.2f} ({wilson(s['tp'], s['tp'] + s['fn'])}) | {f1:.2f} | "
-            f"{invalids} | {prompt_tokens} | {completion_tokens} | {seconds:.0f} |")
+    line = (
+        f"| {name} | {len(tests)} | {s['tp']} | {s['fn']} | {s['fp']} | {s['tn']} | "
+        f"{precision:.2f} ({wilson(s['tp'], s['tp'] + s['fp'])}) | "
+        f"{recall:.2f} ({wilson(s['tp'], s['tp'] + s['fn'])}) | {f1:.2f} | {fpr} | {s['score']} | "
+        f"{invalids} | {prompt_tokens} | {completion_tokens} | {seconds:.0f} |"
+    )
     return line, results
 
 
-def main() -> int:
-    dataset = castle.load()
-    groups = castle.accepted_cwes(dataset)
-    by_id = {}
-    for t in dataset["tests"]:
-        by_id[t["id"]] = t
-    print("| run | programs | CASTLE score | TP | FN | FP | TN | precision (95% CI) | recall (95% CI) | F1 "
-          "| invalid | prompt tok | compl tok | s |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
-    detected: dict[tuple[str, str], dict[str, int]] = {}
-    liveness_summary: list[str] = []
+def _load_runs(by_id: dict[str, dict]) -> list[tuple[str, str, list[dict], list[dict]]]:
+    loaded = []
     for condition in ("analyzers", "llm", "harness"):
         cond_dir = RUNS / condition
         if not cond_dir.is_dir():
             continue
         for label_dir in sorted(cond_dir.iterdir()):
+            if not label_dir.is_dir():
+                continue
             records = []
             for path in sorted(label_dir.glob("*.json")):
                 records.append(json.loads(path.read_text(encoding="utf-8")))
@@ -115,36 +124,81 @@ def main() -> int:
             tests = []
             for r in records:
                 tests.append(by_id[r["id"]])
-            views = {"": []}
-            if cond_dir.name == "harness":
-                views = {" triage": [], " verifier": [], " checker": []}
-            for r in records:
-                for view in views:
-                    stage = view.strip()
-                    views[view].append(r["stages"].get(stage, []) if stage else r["findings"])
-            for view, findings in views.items():
-                for found in findings:
-                    for f in found:
-                        f.setdefault("severity", "")
-                line, results = row(f"{cond_dir.name}/{label_dir.name}{view}", tests, findings, groups,
-                                    records if view in ("", " checker") else [])
-                print(line)
-                if view in ("", " checker"):
-                    hits = {}
-                    for test, res in zip(tests, results, strict=True):
-                        if test["vulnerable"]:
-                            hits[test["id"]] = res["tp"]
-                    detected[(cond_dir.name, label_dir.name)] = hits
-            if cond_dir.name == "analyzers":
-                for tool in SCORED_TOOLS:
-                    findings = []
-                    for r in records:
-                        mine = []
-                        for f in r["per_tool"]:
-                            if f["tool"] == tool:
-                                mine.append(f)
-                        findings.append(mine)
-                    print(row(f"analyser/{tool}", tests, findings, groups, [])[0])
+            loaded.append((condition, label_dir.name, records, tests))
+    return loaded
+
+
+def _is_non_sanitizer_cwe(cwe: int) -> bool:
+    return not castle.is_sanitizer_cwe(cwe)
+
+
+def print_section(
+    title: str,
+    scope: str,
+    loaded: list[tuple[str, str, list[dict], list[dict]]],
+    groups: dict,
+    keep_cwe: Callable[[int], bool] | None,
+    *,
+    show_liveness: bool = False,
+    always_show: bool = False,
+    leading_blank: bool = False,
+) -> bool:
+    filtered = []
+    for condition, label, records, tests in loaded:
+        sub_records = []
+        sub_tests = []
+        for r, t in zip(records, tests, strict=True):
+            if keep_cwe is None or keep_cwe(t["cwe"]):
+                sub_records.append(r)
+                sub_tests.append(t)
+        if sub_records:
+            filtered.append((condition, label, sub_records, sub_tests))
+    if not filtered and not always_show:
+        return False
+    if leading_blank:
+        print()
+    print(f"## {title}")
+    print(TABLE_HEADER)
+    print(TABLE_SEP)
+    detected: dict[tuple[str, str], dict[str, int]] = {}
+    liveness_summary: list[str] = []
+    for condition, label, records, tests in filtered:
+        views: dict[str, list[list[dict]]] = {"": []}
+        if condition == "harness":
+            views = {" triage": [], " verifier": [], " checker": []}
+        for r in records:
+            for view in views:
+                stage = view.strip()
+                views[view].append(r["stages"].get(stage, []) if stage else r["findings"])
+        for view, findings in views.items():
+            for found in findings:
+                for f in found:
+                    f.setdefault("severity", "")
+            line, results = row(
+                f"{condition}/{label}{view}",
+                tests,
+                findings,
+                groups,
+                records if view in ("", " checker") else [],
+            )
+            print(line)
+            if view in ("", " checker"):
+                hits = {}
+                for test, res in zip(tests, results, strict=True):
+                    if test["vulnerable"]:
+                        hits[test["id"]] = res["tp"]
+                detected[(condition, label)] = hits
+        if condition == "analyzers":
+            for tool in SCORED_TOOLS:
+                findings = []
+                for r in records:
+                    mine = []
+                    for f in r["per_tool"]:
+                        if f["tool"] == tool:
+                            mine.append(f)
+                    findings.append(mine)
+                print(row(f"analyser/{tool}", tests, findings, groups, [])[0])
+            if show_liveness:
                 dead_total = 0
                 dead_vuln = 0
                 dead_clean = 0
@@ -163,19 +217,61 @@ def main() -> int:
                     f"infer-liveness (DEAD_STORE, separate): {dead_total} findings "
                     f"across {dead_vuln} vulnerable and {dead_clean} clean programs"
                 )
-    print()
-    for note in liveness_summary:
-        print(note)
+    mcnemar_lines = []
     for (cond, label), harness_hits in detected.items():
         if cond != "harness" or ("llm", label) not in detected:
             continue
         llm_hits = detected[("llm", label)]
-        b = c = 0
+        paired = 0
+        b = 0
+        c = 0
         for pid, hit in harness_hits.items():
             if pid in llm_hits:
-                b += 1 if hit and not llm_hits[pid] else 0
-                c += 1 if llm_hits[pid] and not hit else 0
-        print(f"McNemar {label}: harness only {b}, llm only {c}, p = {mcnemar(b, c):.3f}")
+                paired += 1
+                if hit and not llm_hits[pid]:
+                    b += 1
+                elif llm_hits[pid] and not hit:
+                    c += 1
+        if paired > 0:
+            mcnemar_lines.append(
+                f"McNemar {label} ({scope}): n={paired}, harness only {b}, llm only {c}, p = {mcnemar(b, c):.3f}"
+            )
+    if liveness_summary or mcnemar_lines:
+        print()
+        for note in liveness_summary:
+            print(note)
+        for note in mcnemar_lines:
+            print(note)
+    return True
+
+
+def main() -> int:
+    dataset = castle.load()
+    groups = castle.accepted_cwes(dataset)
+    by_id = {}
+    for t in dataset["tests"]:
+        by_id[t["id"]] = t
+    loaded = _load_runs(by_id)
+    printed = print_section("All CWEs", "all", loaded, groups, None, show_liveness=True, always_show=True)
+    printed = (
+        print_section(
+            "Sanitizer-observable CWEs",
+            "sanitizer",
+            loaded,
+            groups,
+            castle.is_sanitizer_cwe,
+            leading_blank=printed,
+        )
+        or printed
+    )
+    print_section(
+        "Non-sanitizer CWEs",
+        "non-sanitizer",
+        loaded,
+        groups,
+        _is_non_sanitizer_cwe,
+        leading_blank=printed,
+    )
     return 0
 
 

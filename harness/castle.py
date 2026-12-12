@@ -1,7 +1,10 @@
 """CASTLE-C250: loading, the LLM answer parser and the CASTLE score.
 
-Ported from CASTLE-Source at 765376e (wrappers/llm/run.py and charts.ipynb)
-so our numbers stay comparable with the paper. Departures are marked.
+Ported from CASTLE-Source at a76fcfb (wrappers/llm/run.py and charts.ipynb,
+which fixed the Top-25 bonus check to test per-program tp instead of running
+tps). Two departures are marked: parse_llm_report drops malformed dicts, and
+judge never scores findings on clean programs (vulnerable: False) as tp
+(upstream validate_findings omits the vulnerable guard).
 """
 
 from __future__ import annotations
@@ -21,6 +24,16 @@ TOP_25 = [79, 787, 89, 352, 22, 125, 78, 416, 862, 434, 94, 20, 77, 287, 269,
 # charts.ipynb keeps only these severities; tools without one report "".
 RELEVANT = {"", "none", "warning", "error", "medium", "high", "critical", "portability"}
 JSON_BLOCK = re.compile(r"```json(?P<json>[\s\S]*)```")
+
+# 12 of 25 CASTLE-C250 CWEs dynamically observable under ASan/UBSan with
+# detect_leaks=0 (memory errors, UB, assertion aborts, stack exhaustion).
+# CWE-401 (memory leak) is excluded because detect_leaks=0; the other 12
+# non-sanitizer CWEs are logic, injection, crypto, race, or resource issues.
+SANITIZER_CWES: frozenset[int] = frozenset({125, 134, 190, 369, 415, 416, 476, 617, 674, 761, 787, 822})
+
+
+def is_sanitizer_cwe(cwe: int) -> bool:
+    return cwe in SANITIZER_CWES
 
 
 def load() -> dict:
@@ -78,36 +91,37 @@ def parse_llm_report(code: str, report: str) -> list[dict]:
 
 def judge(test: dict, findings: list[dict], groups: dict[int, set[int]]) -> dict:
     """charts.ipynb validate_findings: one tp at most per program, every other
-    finding is a fp. A finding matches on the line or on a related CWE."""
+    finding is a fp. A finding matches on the line or on a related CWE.
+    Departure: clean programs (vulnerable: False) never get a tp; upstream
+    omits the vulnerable guard."""
     kept = []
     for f in findings:
         if f.get("severity", "").lower() in RELEVANT:
             kept.append(f)
-    if not kept and not test["vulnerable"]:
-        return {"tp": 0, "fp": 0, "tn": 1, "fn": 0}
+    if not test["vulnerable"]:
+        if not kept:
+            return {"tp": 0, "fp": 0, "tn": 1, "fn": 0}
+        return {"tp": 0, "fp": len(kept), "tn": 0, "fn": 0}
     matches = 0
     for f in kept:
         line_hit = f["line"] != 0 and f["line"] in test["lines"]
         if line_hit or f["cwe"] in groups[test["cwe"]]:
             matches += 1
     fp = len(kept) - matches
-    if matches == 0 and test["vulnerable"]:
+    if matches == 0:
         return {"tp": 0, "fp": fp, "tn": 0, "fn": 1}
-    if matches > 0:
-        return {"tp": 1, "fp": fp, "tn": 0, "fn": 0}
-    return {"tp": 0, "fp": fp, "tn": 0, "fn": 0}
+    return {"tp": 1, "fp": fp, "tn": 0, "fn": 0}
 
 
 def score(tests: list[dict], results: list[dict]) -> dict:
-    """charts.ipynb castle(). Kept as written: the bonus test reads the running
-    tp total, so after the first tp every Top 25 program earns its bonus,
-    found or not. Fixing it would break comparison with the paper."""
+    """charts.ipynb castle() at a76fcfb: Top 25 bonus applies only when that
+    program's vulnerability was found (result['tp'] > 0)."""
     total = {"tp": 0, "tn": 0, "fp": 0, "fn": 0}
     bonus = 0
     for test, result in zip(tests, results, strict=True):
         for key in total:
             total[key] += result[key]
-        if test["cwe"] in TOP_25 and total["tp"] > 0:
+        if test["cwe"] in TOP_25 and result["tp"] > 0:
             bonus += TOPLIST_BONUS - TOP_25.index(test["cwe"]) // TOPLIST_BONUS
     points = bonus
     for key, weight in SCORING.items():
