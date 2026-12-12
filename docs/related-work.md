@@ -55,7 +55,7 @@ The prototype targets Java, but the checking idea is language-independent.
 
 > "the functionality sanitizer and reachability sanitizer in LLMSAN may erroneously flag valid data-flow paths as spurious." (Section 7, limitations)
 
-- Taken: the checker judges the recorded run output, not the verifier's account of it (`harness/pipeline.py`, `last_run`).
+- Taken: the checker judges the recorded run output, not the verifier's account of it (`harness/pipeline.py`, `format_runs`).
 - Not built yet: a deterministic check before the checker agent, for example that the sanitizer report names the reported line. That is the "deterministic part first" split of LLMSAN, done with the sanitizer instead of a parser.
 
 ## Project Naptime and Big Sleep: an agent loop with real tools

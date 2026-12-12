@@ -31,11 +31,16 @@ for _ in $(seq 1 180); do
         echo "$1 ready: $line"
         layers="$(echo "$line" | awk '{ print $2 }')"
         layers="${layers:-0/1}"
-        [ "${layers%/*}" = "${layers#*/}" ] || { echo "not every layer is on the GPU" >&2; exit 1; }
+        if [ "${layers%/*}" != "${layers#*/}" ]; then
+            echo "not every layer is on the GPU" >&2
+            docker stop llama > /dev/null 2>&1 || true
+            exit 1
+        fi
         exit 0
     fi
     sleep 1
 done
 echo "llama-server did not start" >&2
 docker logs llama 2>&1 | tail -20 >&2
+docker stop llama > /dev/null 2>&1 || true
 exit 1

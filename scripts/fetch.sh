@@ -14,7 +14,7 @@ fi
 git -C data/castle checkout -q "$castle_commit"
 
 mkdir -p "$models"
-grep -v '^#' models.lock | while read -r name url sha; do
+grep -Ev '^[[:space:]]*(#|$)' models.lock | while read -r name url sha; do
     file="$models/$(basename "$url")"
     if [ ! -f "$file" ]; then
         echo "downloading $name"
