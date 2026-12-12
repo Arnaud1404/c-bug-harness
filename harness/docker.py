@@ -1,6 +1,6 @@
-"""One way to run a command in the analyser image: repository read-only at
-/src, the program's workspace at /work, no network. Model tool calls also
-get a memory and process cap."""
+"""One way to run a command in the analyser image: the program's workspace at
+/work, no network. Analyser runs also mount the repository read-only at /src;
+model tool calls omit /src and get a memory and process cap."""
 
 from __future__ import annotations
 
@@ -15,9 +15,12 @@ REPO = Path(__file__).resolve().parent.parent
 TOOL_LIMITS = ["--memory", "2g", "--memory-swap", "2g", "--pids-limit", "256"]
 
 
-def command(workdir: Path, argv: list[str], limits: list[str] | None = None) -> list[str]:
-    cmd = ["docker", "run", "--rm", "--network", "none", *(limits or []),
-           "-v", f"{REPO}:/src:ro", "-v", f"{workdir.resolve()}:/work"]
+def command(workdir: Path, argv: list[str], limits: list[str] | None = None,
+            mount_repo: bool = True) -> list[str]:
+    cmd = ["docker", "run", "--rm", "--network", "none", *(limits or [])]
+    if mount_repo:
+        cmd += ["-v", f"{REPO}:/src:ro"]
+    cmd += ["-v", f"{workdir.resolve()}:/work"]
     # Docker Desktop maps file ownership itself; on Linux the files must stay ours.
     if hasattr(os, "getuid"):
         cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
@@ -31,7 +34,8 @@ def run(workdir: Path, argv: list[str]) -> int:
 def capture(workdir: Path, argv: list[str], timeout: int) -> tuple[int, str]:
     """Exit code and merged output, cut to 4000 characters for the model."""
     try:
-        done = subprocess.run(command(workdir, argv, TOOL_LIMITS), capture_output=True, text=True,
+        done = subprocess.run(command(workdir, argv, TOOL_LIMITS, mount_repo=False),
+                              capture_output=True, text=True,
                               errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout} s"

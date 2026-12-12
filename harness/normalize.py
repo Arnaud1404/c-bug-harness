@@ -14,7 +14,8 @@ from pathlib import Path
 CWE = re.compile(r"CWE-(\d+)")
 # file.c:LINE:COL: warning: MESSAGE, as printed by GCC and by scan-build.
 DIAG = re.compile(r"^[^:\s]+\.c:(\d+):\d+: warning: (.*)$")
-ESBMC_FILE = re.compile(r"file \S+ line (\d+)")
+ESBMC_FILE = re.compile(r"file (\S+) line (\d+)")
+ESBMC_FRAME = re.compile(r"^\S+ at file ")
 STARVATION_TYPES = {
     "DEADLOCK",
     "STARVATION",
@@ -40,8 +41,12 @@ def finding(tool: str, line: int, message: str, cwe: int = -1, severity: str = "
 
 
 def flawfinder(path: Path) -> list[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return []
     found = []
-    for result in json.loads(path.read_text(encoding="utf-8"))["runs"][0]["results"]:
+    for result in data["runs"][0]["results"]:
         region = result["locations"][0]["physicalLocation"]["region"]
         found.append(finding("flawfinder", region["startLine"], result["message"]["text"]))
     return found
@@ -54,7 +59,8 @@ def cppcheck(path: Path) -> list[dict]:
         parts = raw.split(",", 3)
         if len(parts) != 4 or not parts[1].isdigit() or parts[1] == "0":
             continue
-        found.append(finding("cppcheck", int(parts[1]), parts[3], int(parts[2] or 0), parts[0]))
+        cwe = int(parts[2]) if parts[2].isdigit() else 0
+        found.append(finding("cppcheck", int(parts[1]), parts[3], cwe, parts[0]))
     return found
 
 
@@ -70,8 +76,12 @@ def diagnostics(tool: str, path: Path) -> list[dict]:
 def infer(path: Path) -> list[dict]:
     """Splits Infer findings by checker: pulse, starvation, and liveness.
     DEAD_STORE gets severity 'dead_code' so bug scoring counts it separately."""
+    try:
+        bugs = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return []
     found = []
-    for bug in json.loads(path.read_text(encoding="utf-8")):
+    for bug in bugs:
         bug_type = bug["bug_type"]
         if bug_type == "DEAD_STORE":
             tool = "infer-liveness"
@@ -95,19 +105,19 @@ def esbmc(path: Path) -> list[dict]:
         if raw.strip() != "Violated property:" or i + 1 >= len(lines):
             continue
         where = ESBMC_FILE.search(lines[i + 1])
-        if not where:
+        if not where or "/esbmc-vfs/" in where.group(1) or "/usr/include/" in where.group(1):
             continue
         block = []
         for nxt in lines[i + 2:]:
-            if not nxt.strip():
+            stripped = nxt.strip()
+            if not stripped:
                 break
-            if not nxt.startswith("  ") or nxt.strip().startswith(("main at", "Stack trace")):
+            if not nxt.startswith("  ") or stripped.startswith("Stack trace") or ESBMC_FRAME.match(stripped):
                 continue
-            block.append(nxt.strip())
+            block.append(stripped)
         text = "; ".join(block)
-        found.append(finding("esbmc", int(where.group(1)), text))
+        found.append(finding("esbmc", int(where.group(2)), text))
     return found
-
 
 
 # tool name in OUT/status -> (report file, parser)

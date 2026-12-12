@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from harness import castle, docker, loop, pipeline, run, score
+from harness import analyze, castle, docker, loop, pipeline, run, score
 from harness.normalize import infer as parse_infer
 from harness.normalize import normalize
 from harness.tools import make_tools
@@ -126,7 +127,7 @@ def test_parse_json_handles_multiple_fences_and_trailing_bare_json():
 
 
 def test_run_input_rejects_non_list_args(tmp_path):
-    (tmp_path / "prog").write_text("", encoding="utf-8")
+    (tmp_path / "program").write_text("", encoding="utf-8")
     tools = make_tools(tmp_path, {"name": "prog.c", "compile": "gcc prog.c -o prog"})
     assert tools["run_input"][1]("AAAA", "") == "error: args must be a list of strings"
 
@@ -145,18 +146,24 @@ def test_only_model_tool_containers_get_the_memory_and_process_cap(monkeypatch, 
     # Without --memory-swap equal to --memory, Docker adds as much again in swap.
     assert argvs[0][argvs[0].index("--memory-swap") + 1] == argvs[0][argvs[0].index("--memory") + 1]
     assert "--pids-limit" in argvs[0]
+    assert f"{docker.REPO}:/src:ro" not in argvs[0]
     assert "--memory" not in argvs[1]
+    assert f"{docker.REPO}:/src:ro" in argvs[1]
 
 
 def test_build_and_run_stop_inside_the_container(monkeypatch, tmp_path):
     scripts = []
     monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: scripts.append(argv[2]) or (0, ""))
-    (tmp_path / "prog").write_text("", encoding="utf-8")
-    tools = make_tools(tmp_path, {"name": "prog.c", "compile": "gcc prog.c -o prog"})
+    (tmp_path / "program").write_text("", encoding="utf-8")
+    tools = make_tools(tmp_path, {"name": "CASTLE-22-7.c", "compile": "gcc CASTLE-22-7.c -o CASTLE-22-7 -lpthread"})
     tools["build_san"][1]()
-    tools["run_input"][1]([], "")
+    tools["run_input"][1]([], "line1\nline2")
+    assert len(scripts) == 2
+    assert "timeout -k 2 90 gcc program.c -o program -lpthread " in scripts[0]
+    assert "timeout -k 2 10 ./program " in scripts[1]
     for script in scripts:
-        assert "timeout " in script
+        assert "CASTLE-22-7" not in script
+    assert (tmp_path / "stdin.txt").read_bytes() == b"line1\nline2"
 
 
 def test_pilot_picks_one_program_per_cwe_with_clean_ones():
@@ -187,6 +194,15 @@ def test_union_prefers_non_zero_cwe_on_same_line():
 class Scripted(BaseHTTPRequestHandler):
     replies: list[dict] = []
     seen: list[dict] = []
+    model_id: str = "scripted-model.gguf"
+
+    def do_GET(self):  # noqa: N802
+        payload = json.dumps({"data": [{"id": Scripted.model_id}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -438,7 +454,7 @@ def test_triage_bug_outside_the_program_or_repeated_is_rejected_before_the_verif
     monkeypatch.setattr(pipeline, "run_agent", lambda name, *a, **kw: answers[name].pop(0))
     stages = pipeline.run_program({"name": "t.c", "code": "int x;\nint y;", "compile": "gcc t.c -o t"}, [],
                                   tmp_path, [], write_report=False)
-    assert stages["triage"] == [{"line": 2, "cwe": 0}]
+    assert stages["triage"] == [{"line": 2, "cwe": 0, "tools": [], "reason": ""}]
     rejected_lines = []
     for item in stages["rejected"]:
         rejected_lines.append((item["stage"], item["line"]))
@@ -495,3 +511,244 @@ def test_apt_retries_before_first_fetch():
     retries = dockerfile.find('Acquire::Retries \\"10\\";')
     assert retries != -1
     assert retries < dockerfile.find("apt-get update")
+
+
+def test_pipeline_anonymizes_filename_except_for_writer(monkeypatch, tmp_path):
+    answers = {
+        "triage": ['{"bugs": [{"line": 2, "cwe": 22, "tools": ["esbmc"], "reason": "traversal"}], "rejected": []}'],
+        "verifier": ['{"verdict": "confirmed", "reason": "overflow"}'],
+        "checker": ['{"decision": "accept", "reason": "ok"}'],
+        "writer": ["# CASTLE-22-7.c\n\nAccepted."],
+    }
+    tasks = []
+
+    def fake_agent(name, task, tools, trace, temperature=None):
+        tasks.append((name, task))
+        trace.append({"agent": name, "calls": []})
+        return answers[name].pop(0)
+
+    monkeypatch.setattr(pipeline, "run_agent", fake_agent)
+    test = {"name": "CASTLE-22-7.c", "code": "int main(void) {\n    return 0;\n}",
+            "compile": "gcc CASTLE-22-7.c -o CASTLE-22-7 -lm"}
+    findings = [{"tool": "esbmc", "line": 2, "cwe": 22, "severity": "",
+                 "message": "bad path in CASTLE-22-7.c from CASTLE-22-7"}]
+    pipeline.run_program(test, findings, tmp_path, [], write_report=True)
+    for name, task in tasks:
+        if name != "writer":
+            assert "CASTLE-22-7" not in task
+            assert "Program program.c:" in task
+    assert "bad path in program.c from program" in tasks[0][1]
+    assert json.loads(tasks[-1][1])["program"] == "CASTLE-22-7.c"
+    prog = tmp_path / "bug-1" / "program.c"
+    assert prog.is_file() and not (tmp_path / "bug-1" / "CASTLE-22-7.c").exists()
+    assert b"\r\n" not in prog.read_bytes()
+
+
+def test_anonymize_compile_does_not_corrupt_flags_with_short_stem(monkeypatch, tmp_path):
+    scripts = []
+    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: scripts.append(argv[2]) or (0, ""))
+    tools = make_tools(tmp_path, {"name": "t.c", "compile": "gcc t.c -o t -lpthread"})
+    tools["build_san"][1]()
+    assert "gcc program.c -o program -lpthread" in scripts[0]
+
+
+def test_pipeline_strips_untrusted_triage_keys(monkeypatch, tmp_path):
+    answers = {
+        "triage": [json.dumps({
+            "bugs": [{"line": 2, "cwe": 125, "severity": "low", "stage": "fake", "round": 99,
+                      "tools": [123, "esbmc"], "reason": None}],
+            "rejected": [{"line": 1, "stage": "fake", "extra": "drop", "tools": "not-a-list", "reason": 42}],
+        })],
+        "verifier": ['{"verdict": "confirmed", "reason": "crash"}'],
+        "checker": ['{"decision": "accept", "reason": "ok"}'],
+    }
+    monkeypatch.setattr(pipeline, "run_agent", lambda name, *a, **kw: answers[name].pop(0))
+    test = {"name": "t.c", "code": TEN_LINES, "compile": "gcc t.c -o t"}
+    stages = pipeline.run_program(test, [], tmp_path, [], write_report=False)
+    assert stages["triage"] == [{"line": 2, "cwe": 125, "tools": [], "reason": ""}]
+    assert stages["rejected"] == [{"stage": "triage", "line": 1, "tools": [], "reason": "42"}]
+    for stage_name in ("triage", "verifier", "checker"):
+        assert "severity" not in stages[stage_name][0]
+        assert "stage" not in stages[stage_name][0]
+
+
+def test_chat_url_strips_trailing_slash():
+    assert loop.chat_url("http://127.0.0.1:8080/") == "http://127.0.0.1:8080/v1/chat/completions"
+    assert loop.chat_url("http://127.0.0.1:8080///") == "http://127.0.0.1:8080/v1/chat/completions"
+
+
+def test_parse_json_ignores_array_index_in_surrounding_prose():
+    assert loop.parse_json('{"verdict": "confirmed"} because a[0] overflows.') == {"verdict": "confirmed"}
+    assert loop.parse_json('{"verdict": "confirmed"} because of a[0]') == {"verdict": "confirmed"}
+    assert loop.parse_json('In line 5, a[0] overflows.\n{"verdict": "confirmed"}') == {"verdict": "confirmed"}
+    assert loop.parse_json('Here is the list: [{"line": 3}] and a[0]') == [{"line": 3}]
+
+
+def test_loop_sanitizes_malformed_tool_calls_and_catches_oserror(server):
+    def flaky_run(args, stdin):
+        if args == ["boom"]:
+            raise OSError("docker missing")
+        ran.append(args)
+        return "exit 0"
+
+    calls = [
+        "not a call",
+        {"id": None, "type": "function"},
+        {"id": "c_args", "type": "function", "function": {"name": "run_input", "arguments": 123}},
+        {"id": "c_kw", "type": "function", "function": {"name": "run_input", "arguments": '{"wrong": 1}'}},
+        {"id": "c_os", "type": "function", "function": {"name": "run_input",
+                                                        "arguments": '{"args": ["boom"], "stdin": ""}'}},
+    ]
+    for i in range(loop.MAX_CALLS_PER_TURN):
+        calls.append({"id": f"ok_{i}", "type": "function",
+                      "function": {"name": "run_input", "arguments": json.dumps({"args": [str(i)], "stdin": ""})}})
+    server.replies = [reply(calls=calls), reply('{"verdict": "refuted"}')]
+    ran = []
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"), "run_input": ({"name": "run_input"}, flaky_run)}
+    assert loop.run_agent("verifier", "task", tools, []) == '{"verdict": "refuted"}'
+    assert len(ran) == loop.MAX_CALLS_PER_TURN
+    sent_messages = server.seen[1]["messages"]
+    assistant_msg = sent_messages[2]
+    assert assistant_msg["role"] == "assistant"
+    for entry in assistant_msg["tool_calls"]:
+        assert isinstance(entry, dict)
+        assert isinstance(entry["id"], str)
+        assert entry["type"] == "function"
+        assert isinstance(entry["function"]["name"], str)
+        assert isinstance(entry["function"]["arguments"], str)
+    tool_replies = sent_messages[3:]
+    assert len(tool_replies) == len(calls)
+    for msg in tool_replies[:5]:
+        assert msg["role"] == "tool" and isinstance(msg["tool_call_id"], str)
+        assert msg["content"].startswith("error:")
+
+
+def test_run_sh_exit_codes_and_timeout_kill():
+    script = (Path(__file__).parent.parent / "analyzers" / "run.sh").read_text(encoding="utf-8")
+    assert 'timeout -k 2 "$limit"' in script
+    assert "failed=2" in script
+    assert "exit 2" not in script
+
+
+def test_analyze_runs_path_and_exit_code_contract(monkeypatch, tmp_path):
+    expected_runs = Path(analyze.__file__).resolve().parent.parent / "runs"
+    assert expected_runs == analyze.RUNS
+    src_dir = tmp_path / "castle" / "datasets" / "CASTLE-C250"
+    src_dir.mkdir(parents=True)
+    tests = []
+    for name in ("a.c", "b.c", "c.c"):
+        (src_dir / name).write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        tests.append({"id": name[:-2], "name": name, "compile": f"gcc {name} -o {name[:-2]}"})
+    monkeypatch.setattr(castle, "CASTLE_DIR", tmp_path / "castle")
+    monkeypatch.setattr(castle, "load", lambda: {"tests": tests})
+    monkeypatch.setattr(analyze, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(sys, "argv", ["analyze"])
+    codes = [0, 2, 1]
+
+    def fake_docker_run(out, argv):
+        (out / "out").mkdir(exist_ok=True)
+        return codes.pop(0)
+
+    monkeypatch.setattr(docker, "run", fake_docker_run)
+    assert analyze.main() == 1
+    assert (tmp_path / "runs" / "raw" / "a" / "findings.json").is_file()
+    assert (tmp_path / "runs" / "raw" / "b" / "findings.json").is_file()
+    assert not (tmp_path / "runs" / "raw" / "c" / "findings.json").exists()
+
+
+def test_run_llm_works_without_raw_findings_and_queries_served_model(server, monkeypatch, tmp_path):
+    code = "int main(void) {\n    int a[2];\n    return a[2];\n}"
+    dataset = {
+        "prompt": "Find bugs.",
+        "tests": [{"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True,
+                   "code": code, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}],
+    }
+    server.replies = [reply('```json\n[{"severity": "high", "line": 1, "cwe": 125, "message": "oob",'
+                            ' "line_content": "return a[2];"}]\n```')]
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(sys, "argv", ["run", "llm", "--label", "demo", "--ids", "125-1"])
+    assert run.served_model() == "scripted-model.gguf"
+    assert run.main() == 0
+    saved = json.loads((tmp_path / "runs" / "llm" / "demo" / "125-1.json").read_text(encoding="utf-8"))
+    assert saved["model"] == "scripted-model.gguf"
+    assert saved["findings"] == [{"line": 3, "cwe": 125, "severity": "high", "message": "oob"}]
+
+
+def test_run_harness_empty_label_uses_tools_for_workdir(server, monkeypatch, tmp_path):
+    dataset = {
+        "prompt": "Find bugs.",
+        "tests": [{"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True,
+                   "code": "int main(void) { return 0; }", "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}],
+    }
+    raw_dir = tmp_path / "runs" / "raw" / "125-1"
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "findings.json").write_text("[]", encoding="utf-8")
+    workdirs = []
+
+    def fake_run_program(test, found, workdir, trace, write_report=True, temperature=None):
+        workdirs.append(workdir)
+        return {"triage": [], "verifier": [], "checker": [], "rejected": [], "invalid_calls": 0}
+
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(run, "run_program", fake_run_program)
+    monkeypatch.setattr(sys, "argv", ["run", "harness", "--ids", "125-1"])
+    assert run.main() == 0
+    assert workdirs == [tmp_path / "runs" / "work" / "tools" / "125-1"]
+    assert (tmp_path / "runs" / "harness" / "tools" / "125-1.json").is_file()
+
+
+def test_normalize_esbmc_ignores_vfs_and_strips_any_stack_frame(tmp_path):
+    log = (
+        "Violated property:\n"
+        "  file /esbmc-vfs/libc/library/string.c line 42 column 3 function strcpy\n"
+        "Stack trace:\n"
+        "  dereference failure: out of bounds\n"
+        "\n"
+        "Violated property:\n"
+        "  file /usr/include/stdio.h line 19 column 1 function printf\n"
+        "  dereference failure: NULL pointer\n"
+        "\n"
+        "Violated property:\n"
+        "  file prog.c line 15 column 5 function helper\n"
+        "Stack trace:\n"
+        "  helper at file prog.c line 10 column 1\n"
+        "  main at file prog.c line 22 column 1\n"
+        "  dereference failure: invalidated dynamic object\n"
+        "  CWE: CWE-416\n"
+    )
+    (tmp_path / "esbmc.log").write_text(log, encoding="utf-8")
+    found = normalize(tmp_path)
+    assert len(found) == 1
+    assert found[0]["line"] == 15 and found[0]["cwe"] == 416
+    assert "helper at" not in found[0]["message"] and "main at" not in found[0]["message"]
+    assert "invalidated dynamic object" in found[0]["message"]
+
+
+def test_normalize_handles_truncated_json_and_non_numeric_cppcheck_cwe(tmp_path):
+    (tmp_path / "flawfinder.sarif").write_text("{truncated", encoding="utf-8")
+    (tmp_path / "infer.json").write_text('[{"bug_type":', encoding="utf-8")
+    (tmp_path / "cppcheck.txt").write_text(
+        "error,12,N/A,null pointer dereference\nwarning,14,476,real cwe\n", encoding="utf-8"
+    )
+    found = normalize(tmp_path)
+    assert len(found) == 2
+    assert found[0]["line"] == 12 and found[0]["cwe"] == 0
+    assert found[1]["line"] == 14 and found[1]["cwe"] == 476
+
+
+def test_normalize_parses_clang_sa_and_gcc_fanalyzer_taint(tmp_path):
+    (tmp_path / "clang-sa.log").write_text(
+        "prog.c:8:5: warning: Dereference of null pointer [core.NullDereference]\n", encoding="utf-8"
+    )
+    (tmp_path / "gcc-fanalyzer-taint.txt").write_text(
+        "prog.c:11:9: warning: use of attacker-controlled value [CWE-125] [-Wanalyzer-tainted-array-index]\n",
+        encoding="utf-8",
+    )
+    found = normalize(tmp_path)
+    by_tool = {}
+    for item in found:
+        by_tool[item["tool"]] = item
+    assert by_tool["clang-sa"]["line"] == 8 and by_tool["clang-sa"]["cwe"] == 0
+    assert by_tool["gcc-fanalyzer-taint"]["line"] == 11 and by_tool["gcc-fanalyzer-taint"]["cwe"] == 125

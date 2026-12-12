@@ -26,7 +26,12 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-URL = os.environ.get("HARNESS_URL", "http://127.0.0.1:8080") + "/v1/chat/completions"
+
+def chat_url(base: str) -> str:
+    return base.rstrip("/") + "/v1/chat/completions"
+
+
+URL = chat_url(os.environ.get("HARNESS_URL", "http://127.0.0.1:8080"))
 AGENTS = Path(__file__).resolve().parent.parent / "agents"
 MAX_TOKENS = 8192
 # max_turns bounds the turns, this bounds the containers one turn can start.
@@ -103,8 +108,8 @@ def load_agent(name: str) -> dict:
 
 
 def parse_json(text: str):
-    """The JSON answer: last valid fenced block, bare JSON, or last JSON value
-    embedded after prose; None when nothing parses."""
+    """The JSON answer: last valid fenced block, bare JSON, or first JSON
+    object/array embedded in prose; None when nothing parses."""
     blocks = FENCED_BLOCK.findall(text)
     for block in reversed(blocks):
         try:
@@ -118,7 +123,8 @@ def parse_json(text: str):
         except json.JSONDecodeError:
             pass
     decoder = json.JSONDecoder()
-    found = None
+    empty_obj = None
+    first_list = None
     idx = 0
     while idx < len(text):
         if text[idx] not in "{[":
@@ -129,11 +135,57 @@ def parse_json(text: str):
         except json.JSONDecodeError:
             idx += 1
             continue
-        found = value
         idx = end
-        if not text[end:].strip():
-            return value
-    return found
+        if isinstance(value, dict):
+            if value:
+                return value
+            if empty_obj is None:
+                empty_obj = value
+        elif isinstance(value, list) and first_list is None:
+            first_list = value
+    if empty_obj is not None:
+        return empty_obj
+    return first_list
+
+
+def sanitize_tool_calls(calls: list) -> tuple[list[dict], list[tuple[str, str | None, object]]]:
+    """Normalizes untrusted tool_calls entries before echoing them back to
+    strict Jinja chat templates, and parses their JSON arguments."""
+    sanitized: list[dict] = []
+    parsed: list[tuple[str, str | None, object]] = []
+    for call in calls:
+        call_id = ""
+        fn = None
+        if isinstance(call, dict):
+            raw_id = call.get("id")
+            if isinstance(raw_id, str):
+                call_id = raw_id
+            elif raw_id is not None:
+                call_id = str(raw_id)
+            fn = call.get("function")
+        raw_name = fn.get("name") if isinstance(fn, dict) else None
+        tool = raw_name if isinstance(raw_name, str) and raw_name else None
+        raw_args = fn.get("arguments") if isinstance(fn, dict) else None
+        if isinstance(raw_args, str):
+            args_text = raw_args
+        elif raw_args is None:
+            args_text = "{}"
+        else:
+            args_text = json.dumps(raw_args, default=str)
+        sanitized.append({
+            "id": call_id,
+            "type": "function",
+            "function": {"name": tool or "", "arguments": args_text},
+        })
+        try:
+            if tool and (raw_args is None or isinstance(raw_args, str)):
+                arguments = json.loads(raw_args or "{}")
+            else:
+                arguments = None
+        except (json.JSONDecodeError, TypeError):
+            arguments = None
+        parsed.append((call_id, tool, arguments))
+    return sanitized, parsed
 
 
 def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., str]]],
@@ -161,20 +213,13 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
             return ""
         calls = message.get("tool_calls") or []
         record = trace[-1]
-        if not calls or last:
+        if not isinstance(calls, list) or not calls or last:
             return message.get("content") or ""
-        messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
+        sanitized_calls, parsed_calls = sanitize_tool_calls(calls)
+        messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": sanitized_calls})
         ran = 0
-        for call in calls:
+        for call_id, tool, arguments in parsed_calls:
             # Model output is untrusted: every call gets one tool reply, and a bad call gets an error, never a crash.
-            if not isinstance(call, dict):
-                call = {}
-            fn = call.get("function")
-            tool = fn.get("name") if isinstance(fn, dict) else None
-            try:
-                arguments = json.loads(fn.get("arguments") or "{}") if tool else None
-            except (json.JSONDecodeError, TypeError):
-                arguments = None
             key = json.dumps([tool, arguments], sort_keys=True)
             if tool not in agent["tools"] or not isinstance(arguments, dict):
                 output = f"error: no tool {tool} with those arguments"
@@ -184,14 +229,15 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
             elif ran >= MAX_CALLS_PER_TURN:
                 output = f"error: at most {MAX_CALLS_PER_TURN} tool calls per turn, this one was not run"
             else:
-                ran += 1
                 try:
                     output = tools[tool][1](**arguments)
-                except (TypeError, ValueError) as exc:
+                except (TypeError, ValueError, OSError) as exc:
                     output = f"error: {exc}"
-                # A failed try (no build yet, a timeout) may succeed later, so only real output blocks a rerun.
-                if not output.startswith(("error:", "exit 124")):
-                    done.add(key)
+                else:
+                    ran += 1
+                    # A failed try (no build yet, a timeout) may succeed later, so only real output blocks a rerun.
+                    if not output.startswith(("error:", "exit 124")):
+                        done.add(key)
             record["calls"].append({"tool": tool, "arguments": arguments, "output": output})
-            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": output})
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
     return ""

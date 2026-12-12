@@ -4,11 +4,14 @@ on the program's workspace; the model only sees what they return."""
 from __future__ import annotations
 
 import os
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 
 from harness import docker
 
+SOURCE = "program.c"
+BINARY = "program"
 SANITIZE = "-g -fno-omit-frame-pointer -fsanitize=address,undefined"
 # LeakSanitizer needs SYS_PTRACE under default Docker seccomp; disabled by
 # default so clean exits do not abort with an LSan ptrace error.
@@ -38,24 +41,37 @@ RUN_SPEC = {
 }
 
 
+def anonymize_compile(compile_cmd: str, name: str) -> str:
+    stem = name.removesuffix(".c")
+    tokens = []
+    for token in shlex.split(compile_cmd):
+        if token == name:
+            tokens.append(SOURCE)
+        elif token == stem:
+            tokens.append(BINARY)
+        else:
+            tokens.append(token)
+    return shlex.join(tokens)
+
+
 def make_tools(workdir: Path, test: dict) -> dict[str, tuple[dict, Callable[..., str]]]:
-    binary = test["name"].removesuffix(".c")
+    compile_cmd = anonymize_compile(test["compile"], test["name"])
 
     def build_san() -> str:
         # The inner timeout stops the container itself; the outer one only kills the docker client.
-        argv = ["sh", "-c", f'cd /work && timeout 90 {test["compile"]} {SANITIZE}']
+        argv = ["sh", "-c", f"cd /work && timeout -k 2 90 {compile_cmd} {SANITIZE}"]
         code, out = docker.capture(workdir, argv, timeout=120)
         return f"exit {code}\n{out}"
 
     def run_input(args: list, stdin: str) -> str:
         if not isinstance(args, list):
             return "error: args must be a list of strings"
-        if not (workdir / binary).exists():
+        if not (workdir / BINARY).exists():
             return "error: no build, call build_san first"
-        (workdir / "stdin.txt").write_text(str(stdin), encoding="utf-8")
+        (workdir / "stdin.txt").write_text(str(stdin), encoding="utf-8", newline="\n")
         # The arguments reach "$@" as separate argv entries, never through a shell parse.
         script = (f'cd /work && ASAN_OPTIONS="{ASAN_OPTIONS}" UBSAN_OPTIONS="{UBSAN_OPTIONS}" '
-                  f'timeout {RUN_TIMEOUT} ./{binary} "$@" < stdin.txt')
+                  f'timeout -k 2 {RUN_TIMEOUT} ./{BINARY} "$@" < stdin.txt')
         argv = ["sh", "-c", script, "_"]
         for arg in args:
             argv.append(str(arg))

@@ -22,7 +22,7 @@ FACTS = [
     ("10 secondes", "harness/tools.py", "RUN_TIMEOUT = 10"),
     ("Au plus 3 appels d'outil par tour", "harness/loop.py", "MAX_CALLS_PER_TURN = 3"),
     ("2~Go de mémoire, swap compris", "harness/docker.py", '"--memory", "2g", "--memory-swap", "2g"'),
-    ("après 90 secondes", "harness/tools.py", "timeout 90 "),
+    ("après 90 secondes", "harness/tools.py", "timeout -k 2 90 "),
     ("256 processus", "harness/docker.py", '"--pids-limit", "256"'),
     ("build b12767", "scripts/serve.sh", "server-cuda13-b12767"),
     ("Q4\\_K\\_M", "models.lock", "Qwen3.5-9B-Q4_K_M.gguf"),
@@ -33,7 +33,7 @@ FACTS = [
     ("\\texttt{\\$CC}", "analyzers/run.sh", "--use-cc=gcc"),
 ]
 VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
-BANNED = ["Semgrep CE &", "exerce", "\u2014", "\u2013"]
+BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013"]
 
 
 def main() -> int:
@@ -57,9 +57,17 @@ def main() -> int:
         if backing not in (ROOT / path).read_text(encoding="utf-8"):
             errors.append(f"{path} does not contain {backing!r}, which backs {claim!r}")
     readme = (ROOT / "analyzers" / "README.md").read_text(encoding="utf-8")
+    image_def = (
+        (ROOT / "analyzers" / "Dockerfile").read_text(encoding="utf-8")
+        + "\n"
+        + (ROOT / "analyzers" / "requirements.txt").read_text(encoding="utf-8")
+    )
     for version in VERSIONS:
-        if version not in tex or version not in readme:
-            errors.append(f"version {version} is not in both the proposal and analyzers/README.md")
+        if version not in tex or version not in readme or version not in image_def:
+            errors.append(
+                f"version {version} is not in all of the proposal, analyzers/README.md, "
+                f"and analyzers/Dockerfile + requirements.txt"
+            )
     for word in BANNED:
         if word in tex:
             errors.append(f"banned text in the proposal: {word!r}")

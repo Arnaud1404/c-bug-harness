@@ -15,9 +15,8 @@ import sys
 import time
 import urllib.request
 
-from harness import castle
+from harness import castle, loop
 from harness.analyze import RUNS
-from harness.loop import URL, call_model
 from harness.pipeline import run_program
 
 
@@ -50,7 +49,7 @@ def select(tests: list[dict], pilot: bool, ids: list[str]) -> list[dict]:
 
 def served_model() -> str:
     """The GGUF the server actually loaded, whatever label the run was given."""
-    with urllib.request.urlopen(URL.replace("/chat/completions", "/models"), timeout=30) as response:
+    with urllib.request.urlopen(loop.URL.replace("/chat/completions", "/models"), timeout=30) as response:
         return json.load(response)["data"][0]["id"]
 
 
@@ -79,7 +78,8 @@ def main() -> int:
     args = parser.parse_args()
     dataset = castle.load()
     tests = select(dataset["tests"], args.pilot, args.ids)
-    out_dir = RUNS / args.condition / (args.label or "tools")
+    label = args.label or "tools"
+    out_dir = RUNS / args.condition / label
     out_dir.mkdir(parents=True, exist_ok=True)
     model = served_model() if args.condition != "analyzers" else None
 
@@ -87,7 +87,9 @@ def main() -> int:
         out = out_dir / f"{test['id']}.json"
         if out.exists():
             continue
-        found = json.loads((RUNS / "raw" / test["id"] / "findings.json").read_text(encoding="utf-8"))
+        found = []
+        if args.condition != "llm":
+            found = json.loads((RUNS / "raw" / test["id"] / "findings.json").read_text(encoding="utf-8"))
         record: dict = {"id": test["id"], "model": model, "temperature": args.temperature, "trace": []}
         start = time.monotonic()
         if args.condition == "analyzers":
@@ -95,13 +97,13 @@ def main() -> int:
             record["per_tool"] = found
         elif args.condition == "llm":
             # CASTLE's own LLM run: its prompt as system message, the code fenced.
-            message = call_model("llm", 1, [{"role": "system", "content": dataset["prompt"]},
-                                            {"role": "user", "content": f"```{test['code']}\n```"}],
-                                 None, record["trace"], args.temperature)
+            message = loop.call_model("llm", 1, [{"role": "system", "content": dataset["prompt"]},
+                                                 {"role": "user", "content": f"```{test['code']}\n```"}],
+                                      None, record["trace"], args.temperature)
             record["answer"] = (message.get("content") or "") if message else ""
             record["findings"] = castle.parse_llm_report(test["code"], record["answer"])
         else:
-            stages = run_program(test, found, RUNS / "work" / args.label / test["id"],
+            stages = run_program(test, found, RUNS / "work" / label / test["id"],
                                  record["trace"], write_report=not args.no_report, temperature=args.temperature)
             record["stages"] = stages
             record["findings"] = []
