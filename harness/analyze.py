@@ -10,11 +10,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from harness import castle, docker
 from harness.normalize import normalize
 
-RUNS = castle.CASTLE_DIR.parent.parent / "runs"
+RUNS = Path(__file__).resolve().parent.parent / "runs"
 
 
 def main() -> int:

@@ -13,22 +13,22 @@ set -u
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || [ ! -f "$1" ]; then
     echo "usage: $0 FILE.c OUTDIR [COMPILE]" >&2
-    exit 2
+    exit 1
 fi
-src="$(realpath "$1")" || exit 2
+src="$(realpath "$1")" || exit 1
 base="$(basename "$src")"
 compile="${3:-gcc $base -o ${base%.c}}"
 out="$2"
-mkdir -p "$out" || exit 2
-out="$(realpath "$out")" || exit 2
+mkdir -p "$out" || exit 1
+out="$(realpath "$out")" || exit 1
 
 # Per tool, in seconds. ESBMC has its own 10 s budget inside this one.
 limit="${ANALYZER_TIMEOUT:-120}"
 
-work="$(mktemp -d)" || exit 2
+work="$(mktemp -d)" || exit 1
 trap 'rm -rf "$work"' EXIT
-: > "$out/status" || exit 2
-printf '%s\n' "$compile" > "$out/compile" || exit 2
+: > "$out/status" || exit 1
+printf '%s\n' "$compile" > "$out/compile" || exit 1
 failed=0
 
 # Exit codes that mean "found something" differ per tool, so only a missing
@@ -37,7 +37,7 @@ record() {
     printf '%s %s\n' "$1" "$2" >> "$out/status"
     if [ "$2" -eq 124 ] || [ "$2" -eq 127 ] || [ "$2" -gt 128 ]; then
         echo "$1 did not finish (exit $2)" >&2
-        failed=1
+        failed=2
     fi
 }
 
@@ -51,7 +51,7 @@ run() {
         record "$name" 127
         return
     fi
-    (cd "$dir" && timeout "$limit" "$@") > "$out/$name.log" 2>&1 || code=$?
+    (cd "$dir" && timeout -k 2 "$limit" "$@") > "$out/$name.log" 2>&1 || code=$?
     record "$name" "$code"
 }
 
@@ -78,6 +78,5 @@ run infer sh -c 'infer run --no-progress-bar --results-dir infer-out \
 
 run esbmc esbmc --overflow --no-unwinding-assertions --memory-leak-check --timeout 10 \
     --multi-property "$base" --show-stacktrace
-
 
 exit "$failed"
