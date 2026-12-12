@@ -4,23 +4,31 @@
 
 # ubuntu:26.10 for GCC 16.2. 26.04 LTS only ships a GCC 16 snapshot.
 ARG BASE=docker.io/library/ubuntu@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
-ARG SNAPSHOT=20261124T000000Z
+ARG SNAPSHOT=20261212T000000Z
 
 FROM ${BASE} AS apt-base
 ARG SNAPSHOT
-ENV DEBIAN_FRONTEND=noninteractive
-# The snapshot is HTTPS-only, so ca-certificates comes from the live archive.
-# APT::Snapshot goes in the config, not on the command line: --snapshot on
-# update alone leaves later installs resolving against the live archive lists.
-# The snapshot server drops single files with 500/503 under load: retry more.
-RUN echo "Acquire::Retries \"10\";" > /etc/apt/apt.conf.d/50retries \
+ENV DEBIAN_FRONTEND=noninteractive \
+    SNAPSHOT=${SNAPSHOT}
+# Drop unused restricted/multiverse (snapshot.ubuntu.com has served hash
+# mismatches on multiverse). Try the live archive first for fast installs of
+# still-current pinned versions; enable APT::Snapshot only when a pin aged out.
+RUN sed -i 's/ restricted//g; s/ multiverse//g' /etc/apt/sources.list.d/ubuntu.sources \
+ && echo "Acquire::Retries \"10\";" > /etc/apt/apt.conf.d/50retries \
  && apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && echo "APT::Snapshot \"$SNAPSHOT\";" > /etc/apt/apt.conf.d/50snapshot \
- && apt-get update --error-on=any
+ && printf '%s\n' \
+    '#!/bin/sh' \
+    'set -eu' \
+    'if apt-get install -y --no-install-recommends "$@"; then exit 0; fi' \
+    'apt-get install -y --no-install-recommends ca-certificates' \
+    'echo "APT::Snapshot \"$SNAPSHOT\";" > /etc/apt/apt.conf.d/50snapshot' \
+    'apt-get update --error-on=any' \
+    'apt-get install -y --no-install-recommends "$@"' \
+    > /usr/local/bin/apt-pinned \
+ && chmod +x /usr/local/bin/apt-pinned
 
 FROM apt-base AS fetch
-RUN apt-get install -y --no-install-recommends \
+RUN apt-pinned \
         unzip=6.0-31ubuntu1 \
         xz-utils=5.8.3-1ubuntu1
 ADD --checksum=sha256:bd4d1c434ff69ef06d19e7934c04708da677e5f2eb51f5bcf052ab91818f0094 \
@@ -42,7 +50,7 @@ RUN mkdir /opt/llvm /opt/infer \
  && mv /tmp/esbmc/release /opt/esbmc
 
 FROM apt-base AS cppcheck
-RUN apt-get install -y --no-install-recommends \
+RUN apt-pinned \
         cmake=4.3.4-1ubuntu1 \
         g++=4:15.2.0-5ubuntu1 \
         make=4.4.1-3 \
@@ -54,23 +62,23 @@ ADD --checksum=sha256:d74945deb2d50393430e07596b766f8a779512c7f60dac2a30ea64e059
 RUN mkdir /tmp/cppcheck && tar -xzf /tmp/cppcheck.tar.gz -C /tmp/cppcheck --strip-components=1 \
  && cmake -S /tmp/cppcheck -B /tmp/cppcheck/build -DCMAKE_BUILD_TYPE=Release \
         -DUSE_MATCHCOMPILER=On -DCMAKE_INSTALL_PREFIX=/opt/cppcheck -DFILESDIR=/opt/cppcheck/share \
- && cmake --build /tmp/cppcheck/build -j2 \
+ && cmake --build /tmp/cppcheck/build -j"$(nproc)" \
  && cmake --install /tmp/cppcheck/build
 
 FROM apt-base
 # CASTLE programs link against sqlite3, MySQL, curl and OpenSSL, so their
 # headers must be present for the tools that compile the file.
-RUN apt-get install -y --no-install-recommends \
+RUN apt-pinned \
         gcc-16=16.2.0-3ubuntu1 \
-        libc6-dev=2.44-1ubuntu2.1 \
+        libc6-dev=2.44-1ubuntu2.2 \
         libcurl4-openssl-dev=8.20.0-2ubuntu11.1 \
-        libmysqlclient-dev=9.7.4-0ubuntu0.26.10.1 \
+        libmysqlclient-dev=9.7.4.1-0ubuntu0.26.10.2 \
         libsqlite3-dev=3.53.4-2 \
         libssl-dev=4.0.3-1ubuntu1 \
         make=4.4.1-3 \
         perl=5.42.3-1ubuntu0.1 \
         python3-venv=3.14.7-3 \
- && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /var/lib/apt/lists/* /usr/local/bin/apt-pinned \
  && ln -s /usr/bin/gcc-16 /usr/local/bin/gcc \
  && ln -s /usr/bin/gcc-16 /usr/local/bin/cc
 

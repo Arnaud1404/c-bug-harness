@@ -17,14 +17,15 @@ jobs:
     name: detect analyzer changes
     runs-on: ubuntu-24.04
     outputs:
-      analyzers: ${{ steps.filter.outputs.analyzers }}
+      image: ${{ steps.filter.outputs.image }}
+      scripts: ${{ steps.filter.outputs.scripts }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - id: filter
-        name: Check whether analyzers or CI changed
+        name: Check whether analyzer image or scripts changed
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
@@ -32,22 +33,36 @@ jobs:
         run: |
           set -eu
           zero="0000000000000000000000000000000000000000"
-          changed="false"
+          image="false"
+          scripts="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            changed="true"
-          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "$zero" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-            if [ -n "$(git diff --name-only "$BEFORE" "$SHA" -- analyzers/ .github/workflows/ci.yml)" ]; then
-              changed="true"
-            fi
+            image="true"
+            scripts="true"
           else
-            base="$(git merge-base origin/main "$SHA" 2>/dev/null || true)"
-            if [ -z "$base" ] || { [ "$BEFORE" != "$zero" ] && [ "$base" = "$SHA" ]; }; then
-              changed="true"
-            elif [ -n "$(git diff --name-only "$base" "$SHA" -- analyzers/ .github/workflows/ci.yml)" ]; then
-              changed="true"
+            range=""
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "$zero" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              range="${BEFORE} ${SHA}"
+            else
+              base="$(git merge-base origin/main "$SHA" 2>/dev/null || true)"
+              if [ -z "$base" ] || { [ "$BEFORE" != "$zero" ] && [ "$base" = "$SHA" ]; }; then
+                image="true"
+                scripts="true"
+              else
+                range="${base} ${SHA}"
+              fi
+            fi
+            if [ -n "$range" ]; then
+              # shellcheck disable=SC2086
+              if [ -n "$(git diff --name-only $range -- analyzers/Dockerfile analyzers/requirements.txt .github/workflows/ci.yml)" ]; then
+                image="true"
+                scripts="true"
+              elif [ -n "$(git diff --name-only $range -- analyzers/)" ]; then
+                scripts="true"
+              fi
             fi
           fi
-          echo "analyzers=$changed" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
 
   lint-test:
     name: lint and harness tests
@@ -86,24 +101,49 @@ jobs:
   analyzers:
     name: analyzer image
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.analyzers == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: meta
+        name: Compute GHCR image name
+        run: |
+          echo "image=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')/analyzers:latest" >> "$GITHUB_OUTPUT"
+
+      - id: pull
+        name: Pull prebuilt analyzer image from GHCR
+        if: needs.changes.outputs.image != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker pull "$IMAGE"; then
+            docker tag "$IMAGE" c-bug-harness-analyzers
+            echo "pulled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pulled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build the analyzer image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: analyzers/Dockerfile
-          tags: c-bug-harness-analyzers
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        if: needs.changes.outputs.image == 'true' || steps.pull.outputs.pulled != 'true'
+        run: docker build -f analyzers/Dockerfile -t c-bug-harness-analyzers .
 
       - name: Run every analyzer on the sample
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" \
             c-bug-harness-analyzers sh -c './analyzers/versions.sh && ./analyzers/test.sh'
+
+      - name: Publish analyzer image to GHCR
+        if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && (needs.changes.outputs.image == 'true' || steps.pull.outputs.pulled != 'true')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag c-bug-harness-analyzers "$IMAGE"
+          docker push "$IMAGE"

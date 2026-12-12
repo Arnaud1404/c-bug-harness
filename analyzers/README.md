@@ -13,7 +13,7 @@ The third argument is the program's build command, copied from the `compile` fie
 
 ## Versions
 
-Each tool is pinned to a stable release. The base is Ubuntu 26.10 (apt snapshot `20261124T000000Z`), the only Ubuntu release that ships GCC 16.2.
+Each tool is pinned to a stable release. The base is Ubuntu 26.10 (apt snapshot `20261212T000000Z` fallback), the only Ubuntu release that ships GCC 16.2.
 
 | Tool | Version | Source |
 |---|---|---|
