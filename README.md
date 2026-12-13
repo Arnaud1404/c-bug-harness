@@ -37,7 +37,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
 ## What is measured
 
 - **Test set**: CASTLE, a public benchmark of 250 small C programs. 150 have a known bug on a known line, and 100 have no bug.
-- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (weaker and slower than Gemma, with 9 invalid calls). A second model, Qwen4 35B-A3B (official weights), is planned after a 32 GB RAM upgrade on 25 held-out programs paired with Gemma (full 250 only if speed is close to Gemma's ~5.5 h).
+- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (weaker and slower than Gemma, with 9 invalid calls). A second model, Qwen4 35B-A3B (official weights), is planned after a 32 GB RAM upgrade on 25 held-out programs paired with Gemma (full 250 only if speed is close to Gemma's ~5.7 h).
 - **Model alone**: the model reads the code with CASTLE's own prompt and lists the bugs it sees.
 - **Model plus warnings (`llm-warnings`)**: single-call control giving the model the same CASTLE prompt plus anonymized, severity-filtered static analyser findings, without the agent loop or sandbox.
 - **Model plus harness**: the analysers run first, then four agents work in turn.
@@ -46,7 +46,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
 - **Analysers alone**: the 6 analysers with no model, as the reference.
-- **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score, time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget.
+- **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score, time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget (null in the v2 pilot records, whose server ran the `scripts/serve.sh` default of 1024, and `harness/run.py` now reads it from the container label and refuses to start without it). The v2 pilot records the report cites are tracked under `runs/` with `runs/SHA256SUMS`.
 
 Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models.
 
@@ -84,7 +84,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/test_harness.py` (62 tests) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, and mutation without GPU. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/test_harness.py` (66 tests) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, and mutation without GPU. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot run completed on 25 programs (1 per CWE) on `protocol-v2-freeze` (`e93b013`): analysers, Gemma 4 E4B `llm`, `llm-warnings`, `harness` v2 (0 invalid calls), and comment-preserving mutated `llm`. Qwen3.5 9B was dropped after exploratory v1 calibration.
 - Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`), default-temperature variance check, and the planned Qwen4 35B-A3B comparison after a 32 GB RAM upgrade.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
