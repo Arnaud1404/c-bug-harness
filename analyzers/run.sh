@@ -60,21 +60,25 @@ run flawfinder sh -c 'flawfinder --sarif --quiet "$1" > "$2"' _ "$base" "$out/fl
 run cppcheck cppcheck --enable=all --language=c --quiet \
     '--template={severity},{line},{cwe},{message}' --output-file="$out/cppcheck.txt" "$base"
 
+# CASTLE-C250 targets C17; GCC 16 defaults to C23 and errors on legacy implicit/pointer conversions.
+compat="-std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types"
+compile_c17="$compile $compat"
+
 # scan-build only sees compilations that go through $CC, and the CASTLE
 # commands call gcc by name, so gcc is swapped for $CC.
-run clang-sa sh -c 'scan-build --keep-going --use-cc=gcc sh -c "\$CC ${1#gcc }"' _ "$compile"
+run clang-sa sh -c 'scan-build --keep-going --use-cc=gcc sh -c "\$CC ${1#gcc }"' _ "$compile_c17"
 
-run gcc-fanalyzer sh -c '$1 -Wall -Wextra -fanalyzer 2> "$2"' _ "$compile" "$out/gcc-fanalyzer.txt"
+run gcc-fanalyzer sh -c '$1 -Wall -Wextra -fanalyzer 2> "$2"' _ "$compile_c17" "$out/gcc-fanalyzer.txt"
 
 # Not in CASTLE: the taint checker is off by default in GCC.
 run gcc-fanalyzer-taint sh -c '$1 -Wall -Wextra -fanalyzer -fanalyzer-checker=taint 2> "$2"' \
-    _ "$compile" "$out/gcc-fanalyzer-taint.txt"
+    _ "$compile_c17" "$out/gcc-fanalyzer-taint.txt"
 
 # Not in CASTLE. Starvation only matters for programs with locks. -c stops
 # at the object file: Infer's link step looks for objects its capture never wrote.
 run infer sh -c 'infer run --no-progress-bar --results-dir infer-out \
     --pulse --liveness --starvation -- $1 -c && cp infer-out/report.json "$2"' \
-    _ "$compile" "$out/infer.json"
+    _ "$compile_c17" "$out/infer.json"
 
 run esbmc esbmc --overflow --no-unwinding-assertions --memory-leak-check --timeout 10 \
     --multi-property "$base" --show-stacktrace

@@ -958,3 +958,22 @@ def test_mutate_cli_writes_loadable_castle_dir(monkeypatch, tmp_path):
     disk_bytes = (out_dir / "datasets" / "CASTLE-C250" / "CASTLE-125-1.c").read_bytes()
     assert b"\r\n" not in disk_bytes
     assert disk_bytes.decode("utf-8") == t0["code"]
+
+
+def test_build_san_passes_c17_compat_flags(monkeypatch, tmp_path):
+    captured = []
+
+    def fake_capture(workdir, argv, timeout=120):
+        captured.append(argv)
+        return 0, ""
+
+    monkeypatch.setattr(docker, "capture", fake_capture)
+    tools = make_tools(tmp_path, {"name": "CASTLE-822-1.c", "compile": "gcc CASTLE-822-1.c -o CASTLE-822-1"})
+    out = tools["build_san"][1]()
+    assert out.startswith("exit 0")
+    cmd = captured[0][2]
+    assert "-std=gnu17" in cmd
+    assert "-Wno-error=int-conversion" in cmd
+    assert "-Wno-error=incompatible-pointer-types" in cmd
+    assert "-Wno-error=implicit-function-declaration" in cmd
+

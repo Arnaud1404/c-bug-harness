@@ -12,7 +12,12 @@ from harness import docker
 
 SOURCE = "program.c"
 BINARY = "program"
-SANITIZE = "-g -fno-omit-frame-pointer -fsanitize=address,undefined"
+# CASTLE-C250 targets C17; GCC 16 defaults to C23 and promotes these warnings to errors.
+COMPAT_FLAGS = (
+    "-std=gnu17 -Wno-error=implicit-function-declaration "
+    "-Wno-error=int-conversion -Wno-error=incompatible-pointer-types"
+)
+SANITIZE = f"{COMPAT_FLAGS} -g -fno-omit-frame-pointer -fsanitize=address,undefined"
 # LeakSanitizer needs SYS_PTRACE under default Docker seccomp; disabled by
 # default so clean exits do not abort with an LSan ptrace error.
 ASAN_OPTIONS = os.environ.get("HARNESS_ASAN_OPTIONS", "detect_leaks=0:abort_on_error=0")
