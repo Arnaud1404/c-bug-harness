@@ -1126,6 +1126,40 @@ def test_score_line_exact_and_dataset_mismatch_and_exclude_pilot(monkeypatch, tm
     assert "| llm/plain | 1 | 1 | 0 | 0 | 0 | 1.00 (21-100%) | 1.00 (21-100%) | 1.00 |" in held
 
 
+def test_score_skips_unstamped_runs_off_the_original_dataset_and_mixed_provenance(monkeypatch, tmp_path, capsys):
+    dataset = {
+        "cwes": {"125": {"children": [], "parents": []}},
+        "tests": [
+            {"id": "125-1", "cwe": 125, "vulnerable": True, "lines": [7]},
+            {"id": "125-2", "cwe": 125, "vulnerable": True, "lines": [9]},
+        ],
+    }
+    runs_dir = tmp_path / "runs"
+    for label in ("legacy", "mixed", "mutated"):
+        (runs_dir / "llm" / label).mkdir(parents=True)
+
+    def write(label: str, pid: str, prov: dict | None) -> None:
+        rec: dict = {"id": pid, "findings": [{"line": 7, "cwe": 125, "severity": ""}], "trace": [], "seconds": 1.0}
+        if prov is not None:
+            rec["provenance"] = prov
+        (runs_dir / "llm" / label / f"{pid}.json").write_text(json.dumps(rec), encoding="utf-8")
+
+    write("legacy", "125-1", None)
+    write("mixed", "125-1", {"dataset_dir": "runs/mutated", "git_commit": "a"})
+    write("mixed", "125-2", {"dataset_dir": "runs/mutated", "git_commit": "b"})
+    write("mutated", "125-1", {"dataset_dir": "runs/mutated", "git_commit": "a"})
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(castle, "CASTLE_DIR", run.ROOT / "runs" / "mutated")
+    monkeypatch.setattr(score, "RUNS", runs_dir)
+    assert score.main([]) == 0
+    captured = capsys.readouterr()
+    assert "| llm/mutated |" in captured.out
+    assert "| llm/legacy |" not in captured.out
+    assert "skipping llm/legacy (dataset_dir != runs/mutated)" in captured.err
+    assert "| llm/mixed |" not in captured.out
+    assert "skipping llm/mixed (records carry different provenance)" in captured.err
+
+
 
 
 

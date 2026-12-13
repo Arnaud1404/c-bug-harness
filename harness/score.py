@@ -28,6 +28,7 @@ TABLE_HEADER = (
     "| CASTLE score | invalid | prompt tok | compl tok | s |"
 )
 TABLE_SEP = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+LEGACY_DATASET = "data/castle"
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> str:
@@ -115,7 +116,7 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
 
 def _load_runs(
     by_id: dict[str, dict],
-    expected_dataset: str = "",
+    expected_dataset: str = LEGACY_DATASET,
     exclude_ids: set[str] | None = None,
 ) -> list[tuple[str, str, list[dict], list[dict]]]:
     loaded = []
@@ -127,25 +128,27 @@ def _load_runs(
             if not label_dir.is_dir():
                 continue
             records = []
-            mismatched = False
+            skip_reason = ""
+            stamps: set[str] = set()
             for path in sorted(label_dir.glob("*.json")):
                 rec = json.loads(path.read_text(encoding="utf-8"))
                 prov = rec.get("provenance")
-                if expected_dataset and isinstance(prov, dict):
-                    rec_ds = prov.get("dataset_dir")
-                    if rec_ds and rec_ds != expected_dataset:
-                        mismatched = True
-                        break
+                rec_ds = prov.get("dataset_dir") if isinstance(prov, dict) else None
+                # Runs older than provenance stamping were all on the original CASTLE.
+                if (rec_ds or LEGACY_DATASET) != expected_dataset:
+                    skip_reason = f"dataset_dir != {expected_dataset}"
+                    break
+                stamps.add(json.dumps(prov, sort_keys=True))
+                if len(stamps) > 1:
+                    skip_reason = "records carry different provenance"
+                    break
                 if exclude_ids and rec["id"] in exclude_ids:
                     continue
                 if rec["id"] not in by_id:
                     continue
                 records.append(rec)
-            if mismatched:
-                print(
-                    f"note: skipping {condition}/{label_dir.name} (dataset_dir != {expected_dataset})",
-                    file=sys.stderr,
-                )
+            if skip_reason:
+                print(f"note: skipping {condition}/{label_dir.name} ({skip_reason})", file=sys.stderr)
                 continue
             if not records:
                 continue
