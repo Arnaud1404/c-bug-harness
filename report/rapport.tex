@@ -1,0 +1,419 @@
+% Rapport final (trame et avancement) pour Emmanuel Fleury, UE Numerics.
+% Chaque chemin cité existe dans ce dépôt : scripts/check_proposal.py le vérifie.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\frenchsetup{AutoSpacePunctuation=false}
+\usepackage[sfdefault]{plex-sans}
+\usepackage[varqu,varl]{inconsolata}
+\usepackage[hmargin=20mm,vmargin=13mm]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.5pt}
+\setlist{itemsep=1pt,topsep=1.5pt,leftmargin=*}
+\setlist[itemize]{label=\textbullet}
+\titleformat{\section}{\large\bfseries}{\thesection.}{6pt}{}
+\titlespacing*{\section}{0pt}{8pt}{2.5pt}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection.}{6pt}{}
+\titlespacing*{\subsection}{0pt}{5pt}{1.5pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+% \path de url.sty : les _ des noms de fichiers passent tels quels.
+\let\fichier\path
+
+\definecolor{todobg}{HTML}{F4F4F5}
+\definecolor{todobd}{HTML}{9CA3AF}
+\definecolor{todotx}{HTML}{374151}
+\newcommand{\todo}[1]{%
+  \par\vspace{2pt}%
+  \noindent\fcolorbox{todobd}{todobg}{%
+    \parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule-1pt\relax}{%
+      \small\color{todotx}\textbf{TODO :} #1%
+    }%
+  }\par\vspace{2pt}%
+}
+
+\begin{document}
+\raggedright
+
+{\Large\bfseries Harness d'agents et analyseurs statiques pour la détection de bugs en C}\par
+\smallskip
+Rapport de travail, UE Numerics. Arnaud Gomes, M2 CSI, tutorat d'Emmanuel Fleury.\par
+Code : \url{https://github.com/Arnaud1404/c-bug-harness}. L'image des analyseurs vient de c-secure-build, un projet
+antérieur, et conserve son historique git.
+
+\smallskip
+\setcounter{tocdepth}{2}
+\renewcommand{\contentsname}{Sommaire}
+{\small\tableofcontents}
+
+\section{Introduction et état de l'art}
+
+\subsection{Problématique et périmètre}
+
+Ce travail mesure combien un harness d'agents améliore la détection de bugs en C par un petit modèle local qui tourne
+sur un ordinateur portable. Deux conditions sont comparées sur le benchmark CASTLE-C250 : le modèle seul, interrogé
+avec le prompt de l'article CASTLE, et le même modèle placé dans le harness. Six analyseurs statiques sans modèle
+servent de référence. Pour chaque condition je relève les vrais positifs, les faux positifs, la precision, le recall,
+le F1, le taux de faux positifs (FPR) sur programmes sains, le score CASTLE, le temps, les tokens et les appels
+invalides.
+
+Le périmètre reste limité aux petits programmes autonomes de CASTLE-C250. Les bases de code réelles, la correction des
+bugs et l'entraînement de modèles sont hors sujet.
+
+\subsection{Travaux existants}
+
+La conception du harness reprend trois idées publiées pour l'analyse de code C avec des modèles de petite ou moyenne
+taille, résumées dans \fichier{docs/related-work.md}.
+
+La première idée consiste à trier les warnings d'analyseurs statiques avec un modèle. LLM4SA~\cite{llm4sa} convertit
+les sorties de Cppcheck, Clang Static Analyzer et Infer dans un format JSON unique, puis demande au modèle d'expliquer
+le comportement du code avant de conclure. Sur 9\,547 warnings C/C++, leur approche atteint 81,13\,\% de precision et
+94,64\,\% de recall, avec un gain net de precision en few-shot face au zero-shot. LLift~\cite{llift} applique un
+principe proche aux warnings d'utilisation avant initialisation d'UBITect sur le noyau Linux, et ajoute une revue de
+ses propres réponses pour limiter les rationalisations inventées par le modèle.
+
+La deuxième idée sépare la proposition d'un bug de la vérification de sa preuve. LLMSAN~\cite{llmsan} demande au
+modèle d'émettre un chemin de data flow, puis vérifie les propriétés déterministes par analyse mécanique avant la
+sémantique, ce qui hausse la precision de 21,99 points sur leur corpus synthétique. SEC-bench~\cite{secbench} utilise
+AddressSanitizer et UndefinedBehaviorSanitizer comme oracle déterministe, avec un agent qui supervise des subagents de
+compilation et de reproduction et renvoie des retours ciblés en cas d'échec.
+
+La troisième idée découpe la recherche de bugs en une agentic loop équipée d'outils réels et d'agents spécialisés.
+Project Naptime~\cite{naptime} et Big Sleep~\cite{bigsleep} montrent qu'un modèle plus petit échoue souvent à mener
+seul toutes les étapes dans une même trajectoire, et qu'un crash sous sanitizer reste la preuve la plus directe.
+FuzzingBrain V2~\cite{fuzzingbrain} sépare la détection libérale d'un agent dédié à la vérification qui ne rejette
+qu'en cas de certitude, et signale que les modèles hallucinent souvent les numéros de ligne. Liu et
+al.~\cite{synthharness} explorent des topologies d'agents et retiennent une boucle verifier avec AddressSanitizer et
+renvoi sur échec proche du schéma retenu ici.
+
+\smallskip
+\begin{tabular}{@{}L{34mm}L{54mm}L{66mm}@{}}
+\toprule
+Travail & Idée retenue & Emplacement dans le dépôt \\
+\midrule
+LLM4SA~\cite{llm4sa} & Format JSON unique par analyseur, explication avant le verdict & \fichier{harness/normalize.py}, champ \texttt{reason} de \fichier{agents/triage.md} \\
+LLift~\cite{llift} & Étape de revue séparée contre les rationalisations & \fichier{agents/checker.md} (agent distinct du verifier) \\
+LLMSAN~\cite{llmsan} & Le checker juge les sorties enregistrées, pas le récit du verifier & \texttt{format\_runs} dans \fichier{harness/pipeline.py} \\
+Naptime / Big Sleep~\cite{naptime,bigsleep} & Outils lancés par le harness en sandbox, une tâche par agent & \fichier{harness/loop.py}, quatre fichiers dans \fichier{agents/} \\
+FuzzingBrain V2~\cite{fuzzingbrain} & Triage conservateur, rejet seulement sur preuve contraire & \fichier{agents/triage.md}, verdict \texttt{refuted} du verifier \\
+SEC-bench~\cite{secbench}, Liu et al.~\cite{synthharness} & Oracle ASan/UBSan et boucle de retry bornée & \fichier{harness/tools.py}, \texttt{MAX\_ROUNDS = 2} dans \fichier{harness/pipeline.py} \\
+\bottomrule
+\end{tabular}
+
+\section{Méthode : analyseurs et harness}
+
+\subsection{Analyseurs statiques et compilation C17}
+
+Six outils produisent sept exécutions dans \fichier{analyzers/Dockerfile} (Ubuntu 26.10, versions stables épinglées et
+sommes SHA-256 vérifiées). Les options reprennent les wrappers de CASTLE~\cite{castle} pour chaque outil lancé dans
+l'article, avec leur provenance détaillée dans \fichier{analyzers/README.md}.
+
+\smallskip
+\begin{tabular}{@{}L{26mm}L{14mm}L{36mm}L{36mm}L{40mm}@{}}
+\toprule
+Outil & Version & Technique & Domaine & Faux positifs attendus \\
+\midrule
+Flawfinder & 2.0.20 & Cherche des noms de fonctions dangereuses & Appels comme \texttt{strcpy} ou \texttt{printf} & Élevés, car l'outil ne lit pas le contexte \\
+Cppcheck & 2.22.0 & Suit les valeurs dans le code (data-flow analysis) & Out-of-bounds, null pointer dereferences, fuites & 9 faux positifs pour 19 vrais positifs dans CASTLE \\
+GCC \texttt{-fanalyzer} & 16.2.0 & Parcourt les chemins d'exécution & Double free, use-after-free, fuites, null pointer dereferences & Ni sound ni complete, selon sa documentation \\
+Clang Static Analyzer & 23.1.6 & Parcourt les chemins d'exécution & Mémoire, null pointer dereferences, division par zéro & 2 faux positifs pour 13 vrais positifs dans CASTLE \\
+Infer & 1.3.0 & Trois checkers séparés au parsing & Mémoire, code mort, deadlocks & Dépend du checker \\
+ESBMC & 8.8 & Bounded model checking & Débordements mémoire, null pointer dereferences, fuites, overflows arithmétiques & 32 faux positifs pour 53 vrais positifs dans CASTLE \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+Les chiffres cités de CASTLE proviennent de versions plus anciennes des outils et servent de repères. GCC tourne deux
+fois, la seconde avec \texttt{-fanalyzer-checker=taint}, que GCC désactive par défaut. Comme les commandes de
+compilation de CASTLE appellent \texttt{gcc} par son nom et que \texttt{scan-build} n'analyse que les appels via
+\texttt{\$CC}, \fichier{analyzers/run.sh} remplace \texttt{gcc} par \texttt{\$CC} avec \texttt{-{}-use-cc=gcc}. Semgrep
+est écarté car CASTLE lançait Semgrep Pro en ligne avec \texttt{-{}-config auto}, alors qu'un Semgrep CE hors ligne
+n'aurait évalué que des règles écrites à la main.
+
+Infer~\cite{infer} tourne avec trois checkers séparés dans \fichier{harness/normalize.py}. Le checker Pulse
+(\texttt{-{}-pulse}) détecte les null pointer dereferences, les use-after-free, les fuites (\texttt{MEMORY\_LEAK\_C}) et
+les valeurs non initialisées, en ne signalant une erreur que lorsqu'elle se produit quelles que soient les valeurs des
+paramètres~\cite{pulse}. Le checker Liveness (\texttt{-{}-liveness}) ne remonte que des valeurs écrites puis jamais lues
+(\texttt{DEAD\_STORE}), comptées à part du score. Le checker Starvation (\texttt{-{}-starvation}) cible les deadlocks et
+ne concerne que les 3 programmes à verrous de CWE-362.
+
+Un audit de compilation des 250 fichiers de CASTLE-C250 dans l'image \texttt{c-bug-harness-analyzers} a montré que GCC
+16.2 par défaut (mode C23) échoue sur 5 programmes (\texttt{476-8}, \texttt{522-7}, \texttt{822-1}, \texttt{822-2} et
+\texttt{843-2}) à cause du mot-clé C23 \texttt{nullptr} et de la promotion en erreur de trois warnings C17. L'ajout des
+options \texttt{-std=gnu17}, \texttt{-Wno-error=implicit-function-declaration}, \texttt{-Wno-error=int-conversion} et
+\texttt{-Wno-error=incompatible-pointer-types} dans \fichier{analyzers/run.sh} et \fichier{harness/tools.py} fait
+passer la compilation à 249 programmes sur 250 sous GCC 16.2 comme sous Clang 23.1.6, avec et sans sanitizers. Seul
+\texttt{CASTLE-522-7.c} échoue encore à l'édition de liens car sa ligne 60 appelle \texttt{bufferToHexString}, fonction
+absente du fichier source publié par CASTLE.
+
+\subsection{Architecture du harness et règles de sécurité}
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\small,
+  panel/.style={draw=black!65, line width=1.2pt, rounded corners=6pt, fill=black!5, inner sep=6pt},
+  tab/.style={draw=black!65, line width=1pt, rounded corners=3pt, fill=white, font=\small\bfseries, inner sep=3pt},
+  stage/.style={draw=black!70, dashed, rounded corners=4pt, fill=white, align=center, minimum height=12mm,
+                text width=18.5mm, inner sep=2pt},
+  result/.style={draw=black!70, rounded corners=3pt, align=center, inner sep=3pt},
+  arr/.style={-{Stealth[length=2.2mm]}, line width=0.9pt},
+]
+\node[stage] (prog) {Programme\\CASTLE};
+\node[stage, right=5mm of prog] (tools) {Analyseurs\\{\scriptsize 7 exécutions}};
+\node[stage, right=11mm of tools] (triage) {\textbf{triage}\\{\scriptsize 1 tour}};
+\node[stage, right=5mm of triage] (verifier) {\textbf{verifier}\\{\scriptsize 6 tours max.}};
+\node[stage, right=10mm of verifier] (checker) {\textbf{checker}\\{\scriptsize 1 tour}};
+\node[stage, right=10mm of checker] (writer) {\textbf{writer}\\{\scriptsize 1 tour}};
+\node[result, below=6mm of writer, fill=green!12] (report) {\texttt{REPORT.md}};
+\node[result, above=9mm of verifier, fill=red!10, text width=34mm] (rejected)
+  {Rejetés, avec l'étape et la raison};
+\node[result, below=6mm of verifier, fill=blue!8, text width=30mm, font=\scriptsize] (san)
+  {\texttt{build\_san}, \texttt{run\_input}\\conteneur sans réseau};
+\coordinate (top) at ($(rejected.north)+(0,5mm)$);
+
+\draw[arr] (prog) -- (tools);
+\draw[arr] (tools) -- node[below, font=\scriptsize] {findings} (triage);
+\draw[arr] (triage) -- (verifier);
+\draw[arr] (verifier.20) -- node[above, font=\scriptsize] {verdict} (checker.160);
+\draw[arr] (checker.200) -- node[below, font=\scriptsize] {retry} (verifier.340);
+\draw[arr] (checker) -- node[below, font=\scriptsize] {accept} (writer);
+\draw[arr] (writer) -- (report);
+\draw[arr, dashed] (triage.north) |- (rejected.west);
+\draw[arr, dashed] (verifier.north) -- (rejected.south);
+\draw[arr, dashed] (checker.north) |- (rejected.east);
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, line width=0.7pt] (verifier) -- (san);
+
+\begin{scope}[on background layer]
+  \node[panel, fit=(prog)(tools)(triage)(verifier)(checker)(writer)(report)(rejected)(san)(top)] (box) {};
+\end{scope}
+\node[tab] at (box.north) {Exécution du harness sur un programme};
+\end{tikzpicture}
+\par\smallskip{\small Architecture issue de la réunion de tutorat. Au plus 2 passages verifier/checker par bug (1 \texttt{retry}).}
+\end{center}
+
+Chaque agent est défini par un fichier Markdown dans \fichier{agents/} dont quelques lignes YAML en tête fixent les
+outils autorisés et le nombre maximal de tours. Un agent ne reçoit que les entrées que le pipeline lui transmet et ne
+partage aucun historique avec les autres.
+\begin{itemize}
+  \item \fichier{agents/triage.md} lit le programme numéroté et les findings filtrés des analyseurs, regroupe ceux qui
+  pointent le même bug, garde ou rejette chaque groupe avec sa ligne et sa raison, et peut ajouter un bug manqué par
+  les outils.
+  \item \fichier{agents/verifier.md} traite un bug gardé à la fois en appelant \texttt{build\_san} puis
+  \texttt{run\_input} sous AddressSanitizer et UndefinedBehaviorSanitizer (6 tours max.). Il répond \texttt{confirmed},
+  \texttt{not\_triggered} ou \texttt{refuted}.
+  \item \fichier{agents/checker.md} relit le code, le bug proposé, le verdict et les appels d'outils enregistrés sans
+  voir le raisonnement du verifier. Il répond \texttt{accept}, \texttt{reject} ou \texttt{retry} avec une entrée à
+  essayer.
+  \item \fichier{agents/writer.md} rédige \texttt{REPORT.md} à partir des bugs acceptés et rejetés. L'option
+  \texttt{-{}-no-report} coupe cette étape pendant les mesures sans changer les scores.
+\end{itemize}
+
+L'agentic loop tient dans \fichier{harness/loop.py}, sans bibliothèque externe. Le code impose des garde-fous
+indépendants du modèle : une clé inconnue en tête d'agent arrête le lancement, le dernier tour n'offre plus d'outil.
+Au plus 3 appels d'outil par tour sont exécutés, un appel identique à un appel antérieur ayant déjà renvoyé une vraie
+sortie est refusé, et un appel mal formé renvoie une erreur sans interrompre le programme. Chaque outil tourne dans
+l'image des analyseurs via \fichier{harness/docker.py} sans réseau, avec 2~Go de mémoire, swap compris, 256 processus,
+un arrêt de compilation après 90 secondes et 10 secondes par exécution du binaire. Dans \fichier{harness/pipeline.py},
+tout bug placé hors du fichier ou sur une ligne déjà gardée est écarté avant le verifier, et le nombre de candidats par
+programme est plafonné à 10. Après le calibrage initial, la fonction \texttt{build\_failed} coupe le second tour quand
+\texttt{build\_san} a échoué, ce qui évite de relancer le verifier sur un fichier non compilable.
+
+\section{Protocole expérimental}
+
+\subsection{Benchmark, scoring et stratification}
+
+Le benchmark CASTLE-C250~\cite{castle} au commit \texttt{c7391c9} rassemble 250 programmes C (10 par CWE sur 25 CWE),
+dont 150 vulnérables et 100 sains. Les commentaires \texttt{\{!LINE\}} et les en-têtes sont absents du code fourni aux
+modèles, et \fichier{harness/tools.py} renomme le fichier en \texttt{program.c} pour supprimer toute label leakage par
+le nom de fichier.
+
+Le scoring dans \fichier{harness/castle.py} porte la correction du commit \texttt{a76fcfb} de CASTLE-Source : un
+programme vulnérable rapporte 5 points s'il est trouvé par sa ligne ou par une CWE apparentée, chaque faux positif
+retire 1 point, un programme sain sans finding rapporte 2 points, et le bonus du Top 25 de MITRE ne s'applique qu'aux
+programmes vulnérables effectivement trouvés. Notre portage ajoute un garde sur \texttt{test["vulnerable"]} dans
+\texttt{judge()}, car la fonction \texttt{validate\_findings} d'origine comptait un finding de même CWE sur un
+programme sain comme vrai positif. Les scores CASTLE obtenus ici ne sont donc pas comparables aux chiffres publiés dans
+l'article. Les métriques principales sont la precision, le recall (intervalles de Wilson à 95\,\%), le F1 et le FPR sur
+programmes sains, calculés globalement puis séparés entre les 12 CWE observables sous ASan/UBSan (\texttt{SANITIZER\_CWES},
+sans CWE-401 car LeakSanitizer reste désactivé sous Docker) et les 13 CWE non observables par les sanitizers. Un test
+de McNemar exact compare le harness au modèle seul sur chaque groupe.
+
+\subsection{Contamination, modèles et configuration serveur}
+
+Comme CASTLE est public, \fichier{harness/mutate.py} génère une copie à sémantique conservée qui supprime les
+commentaires, renomme les fonctions et variables locales et décale toutes les lignes de 4 unités. La vérification dans
+le conteneur des analyseurs confirme que les 245 programmes compilables d'origine compilent tous après mutation.
+
+Deux modèles épinglés par SHA-256 dans \fichier{models.lock} tournent l'un après l'autre sur une RTX 5060 Laptop de
+8~Go de VRAM : Qwen3.5 9B (Q4\_K\_M, 5,68~Go) et Gemma 4 E4B (Q4\_0, 4,59~Go). Le script \fichier{scripts/serve.sh}
+lance \texttt{llama-server} (image Docker \texttt{server-cuda-b12767}, build b12767, compatible avec le pilote CUDA
+13.4) avec 16\,384 tokens de contexte, cache KV quantisé en Q8, un seul slot, un budget de raisonnement de 1024 tokens
+(\texttt{-{}-reasoning-budget 1024}), 512~Mo de cache de préfixe (\texttt{-{}-cache-ram 512}) et le niveau de log
+\texttt{-lv 4} pour vérifier que toutes les couches résident sur le GPU. Les 59 tests unitaires de
+\fichier{tests/test_harness.py} vérifient la boucle, le pipeline, le scoring et la mutation sans GPU.
+
+\section{Calibrage sur 25 programmes}
+
+Le calibrage porte sur 25 programmes stratifiés (\texttt{-{}-pilot}, un par CWE, 15 vulnérables et 10 sains, dont 12 dans
+le groupe sanitizer et 13 dans le groupe hors sanitizer), exécutés à température 0. Les 7 exécutions des analyseurs
+statiques sur ces 25 programmes ont pris 125 secondes au total (5,0 secondes par programme, aucun timeout ni crash).
+
+\subsection{Réglage du budget de raisonnement}
+
+Sans limite de raisonnement, Qwen3.5 9B seul boucle dans ses tokens de réflexion à température 0 sur 5 des 25
+programmes jusqu'au plafond \texttt{MAX\_TOKENS = 8192}, produisant des réponses vides et portant le passage à 2\,148
+secondes (34,4 tokens/s). En bornant la réflexion à 1024 tokens dans \fichier{scripts/serve.sh}, le même passage tombe
+à 921 secondes (2,3 fois plus vite) tout en conservant des comptages de tokens identiques sur les programmes qui ne
+bouclaient pas. Gemma 4 E4B avec le même budget termine les 25 programmes en 388 secondes (4,0~Go de VRAM, 43/43 couches
+sur GPU).
+
+\subsection{Résultats du calibrage initial (v1) et contamination}
+
+Ces mesures portent sur le harness v1, avant les correctifs v2 (options C17, court-circuit \texttt{build\_failed} et
+ajustement des prompts verifier/checker). Les lignes \texttt{analyzers/tools} et \texttt{esbmc} incluent déjà la
+ré-exécution C17 sur \texttt{522-7} et \texttt{822-1}.
+
+\smallskip
+{\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrrrrrr@{}}
+\toprule
+Toutes CWE ($n=25$ : 15 vulnérables, 10 saines) & TP & FP & Prec. & Rec. & F1 & FPR & CASTLE & Inv. & Temps \\
+\midrule
+\texttt{analyzers/tools} (union) & 14 & 136 & 0,09 & 0,93 & 0,17 & 0,90 & -39 & 0 & 125\,s \\
+\texttt{analyser/esbmc} & 8 & 0 & 1,00 & 0,53 & 0,70 & 0,00 & 70 & 0 & n/a \\
+\texttt{llm/qwen3.5-9b-t0} (sans budget) & 13 & 19 & 0,41 & 0,87 & 0,55 & 0,20 & 87 & 5 & 2\,148\,s \\
+\texttt{llm/qwen3.5-9b-b1024-t0} & 13 & 34 & 0,28 & 0,87 & 0,42 & 0,60 & 64 & 1 & 921\,s \\
+\texttt{harness/qwen3.5-9b} v1 (triage) & 11 & 12 & 0,48 & 0,73 & 0,58 & 0,40 & 79 & 0 & n/a \\
+\texttt{harness/qwen3.5-9b} v1 (checker) & 4 & 0 & 1,00 & 0,27 & 0,42 & 0,00 & 45 & 7 & 4\,954\,s \\
+\texttt{llm/gemma4-e4b-b1024-t0} & 10 & 6 & 0,62 & 0,67 & 0,65 & 0,20 & 85 & 0 & 388\,s \\
+\texttt{llm/gemma4-e4b-b1024-mut-t0} & 14 & 4 & 0,78 & 0,93 & 0,85 & 0,10 & 109 & 0 & 537\,s \\
+\texttt{harness/gemma4-e4b} v1 (triage) & 10 & 7 & 0,59 & 0,67 & 0,62 & 0,20 & 78 & 0 & n/a \\
+\texttt{harness/gemma4-e4b} v1 (checker) & 6 & 1 & 0,86 & 0,40 & 0,55 & 0,00 & 59 & 0 & 1\,547\,s \\
+\bottomrule
+\end{tabular}}
+
+\medskip
+{\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrrrrrr@{}}
+\toprule
+Stratification sanitizers vs hors sanitizers & TP & FP & Prec. & Rec. & F1 & FPR & CASTLE & Inv. & Temps \\
+\midrule
+\multicolumn{10}{@{}l}{\textbf{CWE observables sous sanitizers (7 vulnérables, 5 saines)}} \\
+\texttt{analyzers/tools} (union) & 7 & 33 & 0,17 & 1,00 & 0,30 & 0,80 & 14 & 0 & n/a \\
+\texttt{analyser/esbmc} & 6 & 0 & 1,00 & 0,86 & 0,92 & 0,00 & 50 & 0 & n/a \\
+\texttt{llm/qwen3.5-9b-b1024-t0} & 6 & 13 & 0,32 & 0,86 & 0,46 & 0,60 & 31 & 0 & 318\,s \\
+\texttt{harness/qwen3.5-9b} v1 (triage) & 6 & 3 & 0,67 & 0,86 & 0,75 & 0,20 & 45 & 0 & n/a \\
+\texttt{harness/qwen3.5-9b} v1 (checker) & 3 & 0 & 1,00 & 0,43 & 0,60 & 0,00 & 30 & 1 & 1\,616\,s \\
+\texttt{llm/gemma4-e4b-b1024-t0} & 4 & 4 & 0,50 & 0,57 & 0,53 & 0,20 & 34 & 0 & 178\,s \\
+\texttt{harness/gemma4-e4b} v1 (triage) & 6 & 4 & 0,60 & 0,86 & 0,71 & 0,00 & 46 & 0 & n/a \\
+\texttt{harness/gemma4-e4b} v1 (checker) & 6 & 1 & 0,86 & 0,86 & 0,86 & 0,00 & 49 & 0 & 701\,s \\
+\midrule
+\multicolumn{10}{@{}l}{\textbf{CWE hors sanitizers (8 vulnérables, 5 saines)}} \\
+\texttt{analyzers/tools} (union) & 7 & 103 & 0,06 & 0,88 & 0,12 & 1,00 & -53 & 0 & n/a \\
+\texttt{analyser/esbmc} & 2 & 0 & 1,00 & 0,25 & 0,40 & 0,00 & 20 & 0 & n/a \\
+\texttt{llm/qwen3.5-9b-b1024-t0} & 7 & 21 & 0,25 & 0,88 & 0,39 & 0,60 & 33 & 1 & 602\,s \\
+\texttt{harness/qwen3.5-9b} v1 (triage) & 5 & 9 & 0,36 & 0,62 & 0,45 & 0,60 & 34 & 0 & n/a \\
+\texttt{harness/qwen3.5-9b} v1 (checker) & 1 & 0 & 1,00 & 0,12 & 0,22 & 0,00 & 15 & 6 & 3\,338\,s \\
+\texttt{llm/gemma4-e4b-b1024-t0} & 6 & 2 & 0,75 & 0,75 & 0,75 & 0,20 & 51 & 0 & 211\,s \\
+\texttt{harness/gemma4-e4b} v1 (triage) & 4 & 3 & 0,57 & 0,50 & 0,53 & 0,40 & 32 & 0 & n/a \\
+\texttt{harness/gemma4-e4b} v1 (checker) & 0 & 0 & 0,00 & 0,00 & 0,00 & 0,00 & 10 & 0 & 846\,s \\
+\bottomrule
+\end{tabular}}
+
+\smallskip
+\begin{itemize}
+  \item L'union brute des analyseurs sature en faux positifs (136 faux positifs, dont 128 de Flawfinder, FPR 0,90 et
+  score CASTLE -39), tandis qu'ESBMC seul atteint 0 faux positif et 0,92 de F1 sur les CWE observables sous sanitizers.
+  \item Sur les 12 CWE observables sous sanitizers, le harness v1 fait passer Gemma 4 E4B de 0,53 à 0,86 de F1, ramène
+  son FPR de 0,20 à 0,00 et monte son score CASTLE de 34 à 49 sans aucun appel invalide. Qwen3.5 9B atteint aussi 0,00
+  de FPR après le checker, mais son recall tombe à 0,43, en partie parce que \texttt{822-1} ne compilait pas sous GCC
+  16.
+  \item Sur les 13 CWE hors sanitizers, le checker v1 a rejeté des bugs réels que le verifier avait marqués
+  \texttt{confirmed} sans crash sanitizer (par exemple \texttt{78-1} sans binaire \texttt{ping} dans le conteneur, ou
+  \texttt{89-1} sans table SQLite), ce qui donne 0/8 pour Gemma et 1/8 pour Qwen ($p = 0{,}031$ au test de McNemar face
+  au modèle seul). Les prompts \fichier{agents/verifier.md} et \fichier{agents/checker.md} ont été corrigés en v2 pour
+  accepter ces cas sur lecture du code.
+  \item Le test de contamination sur Gemma 4 E4B ne montre aucune baisse sur les 25 fichiers mutés : le recall passe de
+  0,67 à 0,93, le F1 de 0,65 à 0,85 et le FPR de 0,20 à 0,10 (audit ligne par ligne vérifié).
+\end{itemize}
+
+Côté faisabilité pour les 250 programmes, les deux fichiers en échec de compilation (\texttt{522-7} en 1\,247\,s et
+\texttt{822-1} en 843\,s) ont absorbé 42\,\% du temps du harness Qwen v1. Avec les options C17 et le court-circuit
+\texttt{build\_failed}, l'extrapolation à 250 programmes donne environ 21 minutes pour les analyseurs, 5,4 heures pour
+Gemma 4 E4B (LLM seul et harness sans \texttt{writer}) et 9 à 10 heures pour Qwen3.5 9B, avec 26~Go disponibles sur le
+disque.
+
+\todo{Terminer les trois mesures restantes du calibrage : test de contamination muté pour Qwen3.5 9B, ré-exécution v2 du harness sur les programmes touchés par les correctifs (\texttt{522-7}, \texttt{822-1} et CWE hors sanitizers) pour Qwen et Gemma, et mesure de variance aux réglages par défaut de \texttt{llama-server} face à la température 0.}
+
+\section{Évaluation complète sur CASTLE-C250 (250 programmes)}
+
+\subsection{Résultats globaux et stratifiés}
+\todo{Lancer les 6 analyseurs (7 exécutions) puis les conditions LLM seul et harness v2 sur les 250 programmes pour Qwen3.5 9B et Gemma 4 E4B. Insérer les tableaux complets (toutes CWE, observables sous sanitizers, hors sanitizers) avec les 9 lignes d'analyseurs, les intervalles de Wilson à 95\,\% et les tests de McNemar.}
+
+\subsection{Apport par étape et analyse d'erreurs par CWE}
+\todo{Comparer l'évolution triage $\rightarrow$ verifier $\rightarrow$ checker sur les 250 programmes, détailler les faux négatifs et faux positifs par CWE, et mesurer la part d'erreurs de numéro de ligne (risque signalé par FuzzingBrain V2).}
+
+\subsection{Temps, tokens et appels invalides}
+\todo{Rapporter la consommation totale en temps, tokens de prompt, tokens de complétion et appels invalides par étape, et comparer le coût par vrai positif entre analyseurs seuls, modèle seul et harness.}
+
+\subsection{Passage à l'échelle}
+\todo{Évaluer un modèle plus capable sur le même harness une fois les coûts locaux fixés : modèle MoE local type Qwen4 35B-A3B (si passage à 32~Go de RAM) et référence cloud Gemini 4 Hydrogen.}
+
+\section{Discussion, limites et conclusion}
+
+\subsection{Limites observées}
+
+\begin{itemize}
+  \item Frontière entre CWE observables et hors sanitizers : l'oracle dynamique ASan/UBSan vérifie efficacement les bugs
+  mémoire et comportements indéfinis, mais ne peut pas déclencher une injection SQL sans base préremplie, une injection
+  de commande sans utilitaire externe ou un secret en dur. Sans règle explicite côté checker, la vérification dynamique
+  dégrade le recall sur ces 13 CWE.
+  \item Compatibilité du corpus : CASTLE-C250 cible C17 et contient au moins un fichier qui ne lie sur aucun compilateur
+  (\texttt{CASTLE-522-7.c}, appel à \texttt{bufferToHexString} non défini). L'amont CASTLE-Source présente aussi un
+  bug dans \texttt{validate\_findings} sur les programmes sains.
+  \item Représentativité du benchmark : 250 petits fichiers autonomes ne mesurent pas un taux de détection sur un projet
+  C réel, écart déjà observé sur des fonctions C/C++ réelles dans PrimeVul~\cite{primevul}.
+  \item Portée matérielle : les résultats locaux dépendent des deux modèles testés, de leur quantisation 4 bits et du
+  budget de réflexion fixé à 1024 tokens.
+\end{itemize}
+
+\subsection{Conclusion}
+\todo{Rédiger la conclusion finale à partir des résultats complets sur 250 programmes, de la comparaison v1/v2, et de l'inventaire des artefacts reproductibles (code, prompts, sorties brutes et scripts de recalcul).}
+
+{\small
+\begin{thebibliography}{12}\setlength{\itemsep}{0pt}
+\bibitem{castle} R.~A.~Dubniczky, K.~Z.~Horvát, T.~Bisztray et al.
+\emph{CASTLE: Benchmarking Dataset for Static Code Analyzers and LLMs towards CWE Detection}. arXiv:2503.09433,
+2025. \url{https://github.com/CASTLE-Benchmark/CASTLE-Benchmark}
+\bibitem{infer} Meta. \emph{Infer 1.3.0, documentation des checkers}. \url{https://fbinfer.com/docs/all-checkers}
+\bibitem{pulse} Q.~L.~Le, A.~Raad, J.~Villard, J.~Berdine, D.~Dreyer, P.~W.~O'Hearn. \emph{Finding Real Bugs in
+Big Programs with Incorrectness Logic}. OOPSLA, 2022.
+\bibitem{llm4sa} Wen et al. \emph{Automatically Inspecting Thousands of Static Bug Warnings with Large Language
+Model: How Far Are We?}. ACM TKDD, 2024. doi:10.1145/3653718.
+\bibitem{llift} Li, Hao, Zhai, Qian. \emph{Enhancing Static Analysis for Practical Bug Detection: An LLM-Integrated
+Approach}. OOPSLA 2024, arXiv:2308.00245.
+\bibitem{llmsan} Wang, Zhang, Su, Xu, Zhang. \emph{Sanitizing Large Language Models in Bug Detection with Data-Flow}.
+Findings of EMNLP, 2024.
+\bibitem{naptime} Glazunov, Brand. \emph{Project Naptime: Evaluating Offensive Security Capabilities of Large Language
+Models}. Google Project Zero, juin 2024.
+\bibitem{bigsleep} Big Sleep team. \emph{From Naptime to Big Sleep}. Google Project Zero, novembre 2024.
+\bibitem{fuzzingbrain} Sheng, Chen, Xu, Zhu, Huang. \emph{FuzzingBrain V2: A Multi-Agent LLM System for Automated
+Vulnerability Discovery and Reproduction}. arXiv:2605.21779, 2026.
+\bibitem{secbench} Lee, Zhang, Lu, Zhang. \emph{SEC-bench: Automated Benchmarking of LLM Agents on Real-World Software
+Security Tasks}. arXiv:2506.11791, 2025.
+\bibitem{synthharness} Liu, Shou, Liu, Wen, Chen, Fang, Feng. \emph{Synthesizing Multi-Agent Harnesses for
+Vulnerability Discovery}. arXiv:2604.20801, 2026.
+\bibitem{primevul} PrimeVul. \emph{ICSE 2025}. arXiv:2403.18624.
+\end{thebibliography}}
+
+\end{document}

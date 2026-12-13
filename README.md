@@ -1,6 +1,6 @@
 # c-bug-harness
 
-Can a small AI model that runs on a laptop find more bugs in C code when it works inside a harness? Here, a harness is a set of steps, tools and checks around the model. The model stays fixed, so any gain comes from the harness. The design follows a whiteboard drawn with the course tutor. The full plan, in French, is `proposal/proposition.tex`, and the papers it draws on are in `docs/related-work.md`.
+Can a small AI model that runs on a laptop find more bugs in C code when it works inside a harness? Here, a harness is a set of steps, tools and checks around the model. The model stays fixed, so any gain comes from the harness. The design follows a whiteboard drawn with the course tutor. The report, in French, is `report/rapport.tex`, and the papers it draws on are in `docs/related-work.md`.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "arial, sans-serif", "primaryTextColor": "#000000", "textColor": "#000000", "titleColor": "#000000", "lineColor": "#8c8c8c", "edgeLabelBackground": "#ffffff", "clusterBkg": "#f2f2f2", "clusterBorder": "#555555"}}}%%
@@ -67,7 +67,7 @@ python -m harness.run harness --label qwen3.5-9b-t0 --temperature 0 --pilot
 python -m harness.mutate --out runs/mutated --pilot
 CASTLE_DIR=runs/mutated python -m harness.run llm --label qwen3.5-9b-mut --temperature 0 --pilot
 python -m harness.score
-python scripts/check_proposal.py  # the proposal cites only tracked files and the numbers in the code
+python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
 `--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.

@@ -1,4 +1,4 @@
-"""Checks that proposal/proposition.tex matches the repository: every file it
+"""Checks that report/rapport.tex matches the repository: every file it
 cites is tracked by git, and every number it gives about the harness is the
 one in the code. Exits 1 and lists the mismatches otherwise.
 
@@ -13,9 +13,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TEX = ROOT / "proposal" / "proposition.tex"
+TEX = ROOT / "report" / "rapport.tex"
 
-# (text the proposal must contain, file that must back it, text that file must contain)
+# (text the report must contain, file that must back it, text that file must contain)
 FACTS = [
     ("6 tours max.", "agents/verifier.md", "max_turns: 6"),
     ("Au plus 2 passages", "harness/pipeline.py", "MAX_ROUNDS = 2"),
@@ -33,6 +33,8 @@ FACTS = [
     ("-fanalyzer-checker=taint", "analyzers/run.sh", "-fanalyzer-checker=taint"),
     ("\\texttt{-{}-pulse}", "analyzers/run.sh", "--pulse --liveness --starvation"),
     ("\\texttt{\\$CC}", "analyzers/run.sh", "--use-cc=gcc"),
+    ("-std=gnu17", "harness/tools.py", "-std=gnu17"),
+    ("build\\_failed", "harness/pipeline.py", "def build_failed("),
 ]
 VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
 BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013"]

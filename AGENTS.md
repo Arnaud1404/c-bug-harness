@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository. Humans: see `README.m
 
 ## What the repo is
 
-- A measurement of a C bug-finding agent harness against a fixed model, on CASTLE-C250. The work proposal is `proposal/proposition.tex`, in French, for the Numerics course tutor.
+- A measurement of a C bug-finding agent harness against a fixed model, on CASTLE-C250. The final report is `report/rapport.tex`, in French, for the Numerics course tutor.
 - `agents/*.md` are the agent prompts. A header of `key: value` lines (`name`, `tools`, `max_turns`) sits between `---` fences, and `harness/loop.py` reads it.
 - `harness/castle.py` ports CASTLE-Source at `a76fcfb` (which fixed the `tps > 0` Top-25 bonus bug), with `judge()` guarded by `test["vulnerable"]` so findings on clean programs always count as `fp` (never `tp`).
 
@@ -13,11 +13,11 @@ Instructions for coding agents working in this repository. Humans: see `README.m
 ```bash
 make test lint                        # pytest + ruff + shellcheck
 make docker-analyzers                 # analyser image and its smoke test
-python scripts/check_proposal.py      # proposal cites only tracked files and the numbers in the code
-cd proposal && latexmk -pdf proposition.tex
+python scripts/check_proposal.py      # report cites only tracked files and the numbers in the code
+cd report && latexmk -pdf rapport.tex
 ```
 
-A change is done when `make test lint` and `scripts/check_proposal.py` pass. A change to the proposal must also build with no undefined references and no overfull box.
+A change is done when `make test lint` and `scripts/check_proposal.py` pass. A change to the report must also build with no undefined references and no overfull box.
 
 ## Rules
 
