@@ -89,6 +89,16 @@ def parse_llm_report(code: str, report: str) -> list[dict]:
     return cleaned
 
 
+def line_hit(test: dict, findings: list[dict]) -> bool:
+    """True when at least one relevant finding lands on a vulnerable line."""
+    if not test["vulnerable"]:
+        return False
+    for f in findings:
+        if f.get("severity", "").lower() in RELEVANT and f["line"] != 0 and f["line"] in test["lines"]:
+            return True
+    return False
+
+
 def judge(test: dict, findings: list[dict], groups: dict[int, set[int]]) -> dict:
     """charts.ipynb validate_findings: one tp at most per program, every other
     finding is a fp. A finding matches on the line or on a related CWE.

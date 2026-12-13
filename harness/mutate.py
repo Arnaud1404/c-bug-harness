@@ -1,18 +1,18 @@
 """Generates a semantics-preserving mutated copy of CASTLE-C250 for contamination tests.
 
-Applies three deterministic transformations to every selected program:
-1. Strips C comments (// and /* ... */) while preserving line counts.
-2. Prepends LINE_SHIFT blank lines (valid before #define _GNU_SOURCE and #include)
+Applies two deterministic transformations by default (comment stripping is optional
+via --strip-comments so the plain and mutated conditions do not differ on comments):
+1. Prepends LINE_SHIFT blank lines (valid before #define _GNU_SOURCE and #include)
    and shifts every vulnerable line index in CASTLE-C250.json by +LINE_SHIFT.
-3. Renames user-defined helper functions (excluding main) and simple parameter /
-   local variable identifiers to fn_N / v_N while leaving strings, char literals,
-   preprocessor directives, macros, types, struct/union fields, and library
-   symbols intact.
+2. Renames user-defined helper functions (excluding main) and simple parameter /
+   local variable identifiers to fn_N / v_N while leaving comments, strings, char
+   literals, preprocessor directives, macros, types, struct/union fields, and
+   library symbols intact.
 
 Output mirrors data/castle/datasets/ so CASTLE_DIR=<out> works with
 harness.analyze, harness.run, and harness.score unchanged.
 
-  python -m harness.mutate --out runs/mutated [--pilot | --ids 125-1 ...]
+  python -m harness.mutate --out runs/mutated [--pilot | --ids 125-1 ...] [--strip-comments]
 """
 
 from __future__ import annotations
@@ -529,8 +529,8 @@ def _collect_renames(tokens: list[tuple[str, str]]) -> dict[str, str]:
     return rename_map
 
 
-def mutate_code(code: str, line_shift: int = LINE_SHIFT) -> str:
-    """Strip comments preserving line numbers, rename user functions/locals, and shift lines."""
+def mutate_code(code: str, line_shift: int = LINE_SHIFT, strip_comments: bool = False) -> str:
+    """Rename user functions/locals and shift lines, preserving comments by default."""
     tokens = tokenize(code)
     rename_map = _collect_renames(tokens)
     out: list[str] = []
@@ -539,11 +539,14 @@ def mutate_code(code: str, line_shift: int = LINE_SHIFT) -> str:
     prev_code_text = ""
     for kind, text in tokens:
         if kind == "comment":
-            newlines = text.count("\n")
-            if newlines > 0:
-                out.append("\n" * newlines)
-            elif text.startswith("/*"):
-                out.append(" ")
+            if strip_comments:
+                newlines = text.count("\n")
+                if newlines > 0:
+                    out.append("\n" * newlines)
+                elif text.startswith("/*"):
+                    out.append(" ")
+            else:
+                out.append(text)
             continue
         if kind == "ident":
             if text in rename_map and prev_code_text not in (".", "->", "struct", "union", "enum", "goto"):
@@ -558,10 +561,10 @@ def mutate_code(code: str, line_shift: int = LINE_SHIFT) -> str:
     return "".join(out)
 
 
-def mutate_test(test: dict, line_shift: int = LINE_SHIFT) -> dict:
+def mutate_test(test: dict, line_shift: int = LINE_SHIFT, strip_comments: bool = False) -> dict:
     """Return a mutated copy of a single CASTLE-C250 test entry."""
     mutated = dict(test)
-    mutated["code"] = mutate_code(test["code"], line_shift=line_shift)
+    mutated["code"] = mutate_code(test["code"], line_shift=line_shift, strip_comments=strip_comments)
     if test["vulnerable"]:
         shifted_lines = []
         for line in test["lines"]:
@@ -573,7 +576,8 @@ def mutate_test(test: dict, line_shift: int = LINE_SHIFT) -> dict:
     return mutated
 
 
-def mutate_dataset(dataset: dict, tests: list[dict], out_dir: Path, line_shift: int = LINE_SHIFT) -> dict:
+def mutate_dataset(dataset: dict, tests: list[dict], out_dir: Path,
+                   line_shift: int = LINE_SHIFT, strip_comments: bool = False) -> dict:
     """Write a mutated CASTLE dataset mirror under out_dir/datasets/."""
     datasets_dir = out_dir / "datasets"
     src_dir = datasets_dir / "CASTLE-C250"
@@ -582,7 +586,7 @@ def mutate_dataset(dataset: dict, tests: list[dict], out_dir: Path, line_shift: 
     vuln_count = 0
     non_vuln_count = 0
     for test in tests:
-        m = mutate_test(test, line_shift=line_shift)
+        m = mutate_test(test, line_shift=line_shift, strip_comments=strip_comments)
         mutated_tests.append(m)
         if m["vulnerable"]:
             vuln_count += 1
@@ -605,10 +609,11 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--ids", nargs="*", default=[])
+    parser.add_argument("--strip-comments", action="store_true")
     args = parser.parse_args()
     dataset = castle.load()
     tests = select(dataset["tests"], args.pilot, args.ids)
-    mutated = mutate_dataset(dataset, tests, args.out)
+    mutated = mutate_dataset(dataset, tests, args.out, strip_comments=args.strip_comments)
     print(f"wrote {len(mutated['tests'])} mutated programs to {args.out}", flush=True)
     return 0
 

@@ -8,25 +8,26 @@ completion tokens are listed separately, and invalid responses are counted.
 For each model, McNemar's exact test compares "llm" with the harness on the
 paired vulnerable programs in each table.
 
-  python -m harness.score
+  python -m harness.score [--exclude-pilot]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import sys
 from collections.abc import Callable
 
-from harness import castle
+from harness import castle, run
 from harness.analyze import RUNS
 from harness.normalize import SCORED_TOOLS
 
 TABLE_HEADER = (
-    "| run | programs | TP | FN | FP | TN | precision (95% CI) | recall (95% CI) | F1 | FPR "
+    "| run | programs | TP | FN | FP | TN | precision (95% CI) | recall (95% CI) | line-rec | F1 | FPR "
     "| CASTLE score | invalid | prompt tok | compl tok | s |"
 )
-TABLE_SEP = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+TABLE_SEP = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> str:
@@ -78,11 +79,16 @@ def invalid_count(records: list[dict]) -> int:
 
 def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, records: list[dict]) -> tuple:
     results = []
+    line_hits = 0
     for test, found in zip(tests, findings, strict=True):
         results.append(castle.judge(test, found, groups))
+        if castle.line_hit(test, found):
+            line_hits += 1
     s = castle.score(tests, results)
     precision = s["tp"] / (s["tp"] + s["fp"]) if s["tp"] + s["fp"] else 0.0
-    recall = s["tp"] / (s["tp"] + s["fn"]) if s["tp"] + s["fn"] else 0.0
+    vuln_n = s["tp"] + s["fn"]
+    recall = s["tp"] / vuln_n if vuln_n else 0.0
+    line_rec = f"{line_hits / vuln_n:.2f}" if vuln_n else "n/a"
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     clean_n = 0
     for test in tests:
@@ -101,15 +107,19 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
     line = (
         f"| {name} | {len(tests)} | {s['tp']} | {s['fn']} | {s['fp']} | {s['tn']} | "
         f"{precision:.2f} ({wilson(s['tp'], s['tp'] + s['fp'])}) | "
-        f"{recall:.2f} ({wilson(s['tp'], s['tp'] + s['fn'])}) | {f1:.2f} | {fpr} | {s['score']} | "
+        f"{recall:.2f} ({wilson(s['tp'], vuln_n)}) | {line_rec} | {f1:.2f} | {fpr} | {s['score']} | "
         f"{invalids} | {prompt_tokens} | {completion_tokens} | {seconds:.0f} |"
     )
     return line, results
 
 
-def _load_runs(by_id: dict[str, dict]) -> list[tuple[str, str, list[dict], list[dict]]]:
+def _load_runs(
+    by_id: dict[str, dict],
+    expected_dataset: str = "",
+    exclude_ids: set[str] | None = None,
+) -> list[tuple[str, str, list[dict], list[dict]]]:
     loaded = []
-    for condition in ("analyzers", "llm", "harness"):
+    for condition in ("analyzers", "llm", "llm-warnings", "harness"):
         cond_dir = RUNS / condition
         if not cond_dir.is_dir():
             continue
@@ -117,8 +127,26 @@ def _load_runs(by_id: dict[str, dict]) -> list[tuple[str, str, list[dict], list[
             if not label_dir.is_dir():
                 continue
             records = []
+            mismatched = False
             for path in sorted(label_dir.glob("*.json")):
-                records.append(json.loads(path.read_text(encoding="utf-8")))
+                rec = json.loads(path.read_text(encoding="utf-8"))
+                prov = rec.get("provenance")
+                if expected_dataset and isinstance(prov, dict):
+                    rec_ds = prov.get("dataset_dir")
+                    if rec_ds and rec_ds != expected_dataset:
+                        mismatched = True
+                        break
+                if exclude_ids and rec["id"] in exclude_ids:
+                    continue
+                if rec["id"] not in by_id:
+                    continue
+                records.append(rec)
+            if mismatched:
+                print(
+                    f"note: skipping {condition}/{label_dir.name} (dataset_dir != {expected_dataset})",
+                    file=sys.stderr,
+                )
+                continue
             if not records:
                 continue
             tests = []
@@ -245,13 +273,23 @@ def print_section(
     return True
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exclude-pilot", action="store_true",
+                        help="Exclude the 25 --pilot programs to score only the 225 held-out programs.")
+    args = parser.parse_args([] if argv is None and __name__ != "__main__" else argv)
     dataset = castle.load()
     groups = castle.accepted_cwes(dataset)
     by_id = {}
     for t in dataset["tests"]:
         by_id[t["id"]] = t
-    loaded = _load_runs(by_id)
+    exclude_ids: set[str] | None = None
+    if args.exclude_pilot:
+        exclude_ids = set()
+        for t in run.select(dataset["tests"], pilot=True, ids=[]):
+            exclude_ids.add(t["id"])
+    expected_dataset = run._dataset_label(castle.CASTLE_DIR)
+    loaded = _load_runs(by_id, expected_dataset=expected_dataset, exclude_ids=exclude_ids)
     printed = print_section("All CWEs", "all", loaded, groups, None, show_liveness=True, always_show=True)
     printed = (
         print_section(

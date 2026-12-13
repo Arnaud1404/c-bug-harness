@@ -549,15 +549,16 @@ def test_score_row_includes_precision_ci_fpr_invalid_and_split_tokens():
     cells = []
     for part in line.strip("|").split("|"):
         cells.append(part.strip())
-    # run | programs | TP | FN | FP | TN | precision | recall | F1 | FPR | CASTLE score | invalid | prompt | compl | s
+    # run | n | TP | FN | FP | TN | prec | rec | line-rec | F1 | FPR | score | inv | ptok | ctok | s
     assert cells[0] == "harness/demo"
     assert cells[1:6] == ["3", "1", "0", "1", "1"]
     assert cells[6] == "0.50 (9-91%)"
     assert cells[7] == "1.00 (21-100%)"
-    assert cells[8] == "0.67"
-    assert cells[9] == "0.50"
-    assert cells[10] == "10"  # 5*1 - 1*1 + 2*1 + bonus 4
-    assert cells[11:] == ["2", "120", "45", "3"]
+    assert cells[8] == "1.00"
+    assert cells[9] == "0.67"
+    assert cells[10] == "0.50"
+    assert cells[11] == "10"  # 5*1 - 1*1 + 2*1 + bonus 4
+    assert cells[12:] == ["2", "120", "45", "3"]
     # When there are no clean programs, FPR is n/a.
     no_clean_line, _ = score.row("harness/vuln", [tests[0]], [findings[0]], groups, records)
     assert "| n/a | 9 |" in no_clean_line
@@ -906,7 +907,8 @@ def test_mutate_strips_comments_preserves_lines_and_renames_safely():
     orig_lines = code.split("\n")
     mut_lines = mutated.split("\n")
     assert len(mut_lines) == len(orig_lines) + mutate.LINE_SHIFT
-    assert "spoiler" not in mutated
+    # Comments are preserved by default so plain vs mutated does not confound comment stripping.
+    assert "spoiler" in mutated
     assert "#include <stdio.h>" in mutated
     assert "int main(void)" in mutated
     assert "item->secret_field" not in mutated
@@ -919,7 +921,9 @@ def test_mutate_strips_comments_preserves_lines_and_renames_safely():
     assert '"helper_fn local_val %d\\n"' in mutated
     # Line 8 in original (`int local_val = ...`) lands on line 8 + LINE_SHIFT.
     shifted_line = mut_lines[8 + mutate.LINE_SHIFT - 1]
-    assert "->secret_field" in shifted_line and "//" not in shifted_line
+    assert "->secret_field" in shifted_line and "// spoiler" in shifted_line
+    stripped = mutate.mutate_code(code, strip_comments=True)
+    assert "spoiler" not in stripped and len(stripped.split("\n")) == len(orig_lines) + mutate.LINE_SHIFT
 
 
 def test_mutate_cli_writes_loadable_castle_dir(monkeypatch, tmp_path):
@@ -954,7 +958,7 @@ def test_mutate_cli_writes_loadable_castle_dir(monkeypatch, tmp_path):
     t1 = reloaded["tests"][1]
     assert t0["lines"] == [4 + mutate.LINE_SHIFT]
     assert t1["lines"] == []
-    assert "oob" not in t0["code"]
+    assert "// oob" in t0["code"]
     disk_bytes = (out_dir / "datasets" / "CASTLE-C250" / "CASTLE-125-1.c").read_bytes()
     assert b"\r\n" not in disk_bytes
     assert disk_bytes.decode("utf-8") == t0["code"]
@@ -1050,6 +1054,55 @@ def test_run_llm_warnings_anonymizes_findings_and_stamps_provenance(server, monk
     assert isinstance(prov["git_commit"], str)
     assert isinstance(prov["dataset_dir"], str)
     assert "reasoning_budget" in prov
+
+
+def test_score_line_exact_and_dataset_mismatch_and_exclude_pilot(monkeypatch, tmp_path, capsys):
+    dataset = {
+        "cwes": {"125": {"children": [], "parents": []}},
+        "tests": [
+            {"id": "125-1", "cwe": 125, "vulnerable": True, "lines": [7]},
+            {"id": "125-2", "cwe": 125, "vulnerable": True, "lines": [9]},
+        ],
+    }
+    llm_dir = tmp_path / "runs" / "llm" / "plain"
+    mut_dir = tmp_path / "runs" / "llm" / "mutated"
+    warn_dir = tmp_path / "runs" / "llm-warnings" / "plain"
+    llm_dir.mkdir(parents=True)
+    mut_dir.mkdir(parents=True)
+    warn_dir.mkdir(parents=True)
+    # 125-1 matches CWE only (wrong line 2 != 7); 125-2 matches exact line 9.
+    (llm_dir / "125-1.json").write_text(json.dumps({
+        "id": "125-1", "provenance": {"dataset_dir": "data/castle"},
+        "findings": [{"line": 2, "cwe": 125, "severity": ""}], "trace": [], "seconds": 1.0,
+    }), encoding="utf-8")
+    (llm_dir / "125-2.json").write_text(json.dumps({
+        "id": "125-2", "provenance": {"dataset_dir": "data/castle"},
+        "findings": [{"line": 9, "cwe": 125, "severity": ""}], "trace": [], "seconds": 1.0,
+    }), encoding="utf-8")
+    (mut_dir / "125-1.json").write_text(json.dumps({
+        "id": "125-1", "provenance": {"dataset_dir": "runs/mutated"},
+        "findings": [{"line": 11, "cwe": 125, "severity": ""}], "trace": [], "seconds": 1.0,
+    }), encoding="utf-8")
+    (warn_dir / "125-2.json").write_text(json.dumps({
+        "id": "125-2", "provenance": {"dataset_dir": "data/castle"},
+        "findings": [{"line": 9, "cwe": 125, "severity": ""}], "trace": [], "seconds": 1.0,
+    }), encoding="utf-8")
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(castle, "CASTLE_DIR", run.ROOT / "data" / "castle")
+    monkeypatch.setattr(score, "RUNS", tmp_path / "runs")
+    assert score.main([]) == 0
+    captured = capsys.readouterr()
+    assert "llm/plain" in captured.out
+    assert "llm-warnings/plain" in captured.out
+    assert "llm/mutated" not in captured.out
+    assert "skipping llm/mutated" in captured.err
+    # On llm/plain: recall is 1.00 (2/2), line-exact recall is 0.50 (1/2).
+    assert "| 1.00 (34-100%) | 0.50 |" in captured.out
+    # --exclude-pilot drops 125-1 (selected by pilot) and scores only held-out 125-2 (line-rec 1.00).
+    assert score.main(["--exclude-pilot"]) == 0
+    held = capsys.readouterr().out
+    assert "| llm/plain | 1 | 1 | 0 | 0 | 0 | 1.00 (21-100%) | 1.00 (21-100%) | 1.00 |" in held
+
 
 
 
