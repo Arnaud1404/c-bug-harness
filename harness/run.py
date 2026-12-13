@@ -88,24 +88,57 @@ def prompts_sha256(dataset_prompt: str) -> str:
     return digest.hexdigest()
 
 
-def server_reasoning_budget() -> int | None:
-    """Queries llama-server /props for the active reasoning budget, falling back to env."""
+SERVER_CONTAINER = "llama"
+
+
+def _int_or_none(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _props_budget() -> int | None:
     try:
         props_url = loop.URL.replace("/v1/chat/completions", "/props")
         with urllib.request.urlopen(props_url, timeout=5) as response:
             props = json.load(response)
-        settings = props.get("default_generation_settings") or {}
-        if isinstance(settings, dict) and "reasoning_budget" in settings:
-            return int(settings["reasoning_budget"])
-    except (OSError, urllib.error.URLError, ValueError, TypeError):
-        pass
-    env_val = os.environ.get("REASONING_BUDGET")
-    if env_val is not None:
-        try:
-            return int(env_val)
-        except ValueError:
-            return None
+    except (OSError, urllib.error.URLError, ValueError):
+        return None
+    if not isinstance(props, dict):
+        return None
+    settings = props.get("default_generation_settings")
+    if not isinstance(settings, dict):
+        return None
+    for scope in (settings, settings.get("params")):
+        if isinstance(scope, dict) and "reasoning_budget" in scope:
+            return _int_or_none(scope["reasoning_budget"])
     return None
+
+
+def _container_label_budget() -> int | None:
+    """scripts/serve.sh labels the container with the --reasoning-budget it passed."""
+    try:
+        done = subprocess.run(
+            ["docker", "inspect", "--format", '{{index .Config.Labels "reasoning_budget"}}', SERVER_CONTAINER],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _int_or_none(done.stdout.strip())
+
+
+def server_reasoning_budget() -> int | None:
+    """The budget the server runs with: /props, then the serve.sh container
+    label, then REASONING_BUDGET for a server started some other way."""
+    budget = _props_budget()
+    if budget is None:
+        budget = _container_label_budget()
+    if budget is None:
+        budget = _int_or_none(os.environ.get("REASONING_BUDGET"))
+    return budget
 
 
 def build_provenance(dataset: dict, condition: str) -> dict:
@@ -118,7 +151,12 @@ def build_provenance(dataset: dict, condition: str) -> dict:
         "prompts_sha256": prompts_sha256(dataset.get("prompt", "")),
     }
     if condition != "analyzers":
-        prov["reasoning_budget"] = server_reasoning_budget()
+        budget = server_reasoning_budget()
+        if budget is None:
+            # A run record without its budget cannot show which setting produced it.
+            raise SystemExit("reasoning budget unknown: start the server with scripts/serve.sh "
+                             "or set REASONING_BUDGET to the value it was started with")
+        prov["reasoning_budget"] = budget
     return prov
 
 

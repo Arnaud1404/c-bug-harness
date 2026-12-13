@@ -241,9 +241,11 @@ class Scripted(BaseHTTPRequestHandler):
     replies: list[dict] = []
     seen: list[dict] = []
     model_id: str = "scripted-model.gguf"
+    props: dict = {}
 
     def do_GET(self):  # noqa: N802
-        payload = json.dumps({"data": [{"id": Scripted.model_id}]}).encode()
+        body = Scripted.props if self.path.endswith("/props") else {"data": [{"id": Scripted.model_id}]}
+        payload = json.dumps(body).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
@@ -284,6 +286,7 @@ def server(monkeypatch):
     thread.start()
     monkeypatch.setattr(loop, "URL", f"http://127.0.0.1:{httpd.server_port}/v1/chat/completions")
     Scripted.seen = []
+    Scripted.props = {"default_generation_settings": {"params": {"reasoning_budget": 1024}}}
     yield Scripted
     httpd.shutdown()
 
@@ -1053,7 +1056,26 @@ def test_run_llm_warnings_anonymizes_findings_and_stamps_provenance(server, monk
     assert len(prov["prompts_sha256"]) == 64
     assert isinstance(prov["git_commit"], str)
     assert isinstance(prov["dataset_dir"], str)
-    assert "reasoning_budget" in prov
+    assert prov["reasoning_budget"] == 1024
+
+
+def test_reasoning_budget_falls_back_to_container_label_then_env(server, monkeypatch):
+    server.props = {"default_generation_settings": {}}
+    monkeypatch.delenv("REASONING_BUDGET", raising=False)
+    monkeypatch.setattr(run, "_container_label_budget", lambda: 512)
+    assert run.server_reasoning_budget() == 512
+    monkeypatch.setattr(run, "_container_label_budget", lambda: None)
+    monkeypatch.setenv("REASONING_BUDGET", "256")
+    assert run.server_reasoning_budget() == 256
+
+
+def test_model_run_refuses_to_start_without_a_known_budget(server, monkeypatch):
+    server.props = {}
+    monkeypatch.delenv("REASONING_BUDGET", raising=False)
+    monkeypatch.setattr(run, "_container_label_budget", lambda: None)
+    with pytest.raises(SystemExit, match="reasoning budget unknown"):
+        run.build_provenance({"prompt": "p"}, "llm")
+    assert "reasoning_budget" not in run.build_provenance({"prompt": "p"}, "analyzers")
 
 
 def test_score_line_exact_and_dataset_mismatch_and_exclude_pilot(monkeypatch, tmp_path, capsys):

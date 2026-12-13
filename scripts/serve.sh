@@ -23,7 +23,8 @@ fi
 reasoning="${REASONING_FORMAT:-auto}"
 budget="${REASONING_BUDGET:-1024}"
 cache_ram="${CACHE_RAM:-512}"
-MSYS_NO_PATHCONV=1 docker run -d --rm --name llama --gpus all -p 127.0.0.1:8080:8080 \
+MSYS_NO_PATHCONV=1 docker run -d --rm --name llama --label "reasoning_budget=$budget" \
+    --gpus all -p 127.0.0.1:8080:8080 \
     -v "$models:/models:ro" "$image" -m "/models/$file" --alias "$1" \
     -ngl 99 -c 16384 --jinja -fa on -ctk q8_0 -ctv q8_0 -np 1 \
     --cache-ram "$cache_ram" --reasoning-format "$reasoning" \
