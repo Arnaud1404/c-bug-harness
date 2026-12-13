@@ -37,7 +37,7 @@ FACTS = [
     ("build\\_failed", "harness/pipeline.py", "def build_failed("),
 ]
 VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
-BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013"]
+BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013", "stratifi", "Stratifi"]
 
 
 def main() -> int:
