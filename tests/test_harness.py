@@ -1021,4 +1021,36 @@ def test_loop_sanitizes_truncated_tool_call_arguments(server):
     assert server.seen[1]["messages"][4]["content"].startswith("error:")
 
 
+def test_run_llm_warnings_anonymizes_findings_and_stamps_provenance(server, monkeypatch, tmp_path):
+    code = "int main(void) {\n    int a[2];\n    return a[2];\n}"
+    dataset = {
+        "prompt": "Find bugs.",
+        "tests": [{"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True,
+                   "code": code, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}],
+    }
+    raw_dir = tmp_path / "runs" / "raw" / "125-1"
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "findings.json").write_text(json.dumps([
+        {"tool": "esbmc", "line": 3, "cwe": 125, "severity": "", "message": "oob in CASTLE-125-1.c"},
+        {"tool": "cppcheck", "line": 1, "cwe": 0, "severity": "style", "message": "ignored style"},
+    ]), encoding="utf-8")
+    server.replies = [reply('```json\n[{"severity": "high", "line": 3, "cwe": 125, "message": "oob",'
+                            ' "line_content": "return a[2];"}]\n```')]
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(sys, "argv", ["run", "llm-warnings", "--label", "demo", "--ids", "125-1"])
+    assert run.main() == 0
+    user_prompt = server.seen[0]["messages"][1]["content"]
+    assert "CASTLE-125-1" not in user_prompt
+    assert "esbmc, line 3, CWE 125: oob in program.c" in user_prompt
+    assert "ignored style" not in user_prompt
+    saved = json.loads((tmp_path / "runs" / "llm-warnings" / "demo" / "125-1.json").read_text(encoding="utf-8"))
+    prov = saved["provenance"]
+    assert len(prov["prompts_sha256"]) == 64
+    assert isinstance(prov["git_commit"], str)
+    assert isinstance(prov["dataset_dir"], str)
+    assert "reasoning_budget" in prov
+
+
+
 
