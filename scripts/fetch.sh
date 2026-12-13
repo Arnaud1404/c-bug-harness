@@ -5,7 +5,7 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-castle_commit=c7391c9ec5dd944653103fbf55e7ebbf85842d82
+castle_commit=0f1105172d7b7d1daec336f1803f3a2aec7bac5b
 models="${MODELS_DIR:-$HOME/llm/models}"
 
 if [ ! -d data/castle ]; then
