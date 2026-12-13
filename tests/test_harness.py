@@ -977,3 +977,30 @@ def test_build_san_passes_c17_compat_flags(monkeypatch, tmp_path):
     assert "-Wno-error=incompatible-pointer-types" in cmd
     assert "-Wno-error=implicit-function-declaration" in cmd
 
+
+def test_pipeline_does_not_retry_after_failed_build(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_agent(name, task, tools, trace, temperature=None):
+        calls.append(name)
+        if name == "triage":
+            return '{"bugs": [{"line": 3, "cwe": 120, "tools": ["flawfinder"], "reason": "buf"}], "rejected": []}'
+        if name == "verifier":
+            trace.append({"agent": "verifier", "turn": 1, "calls": [
+                {"tool": "build_san", "arguments": {}, "output": "exit 1\nundefined reference to foo"},
+            ]})
+            return '{"verdict": "not_triggered", "reason": "build failed"}'
+        if name == "checker":
+            return '{"decision": "retry", "reason": "fix the build error"}'
+        return ""
+
+    monkeypatch.setattr(pipeline, "run_agent", fake_agent)
+    test = {"name": "x.c", "compile": "gcc x.c -o x", "code": TEN_LINES}
+    stages = pipeline.run_program(test, [], tmp_path, [], write_report=False)
+    assert calls == ["triage", "verifier", "checker"]
+    assert stages["checker"] == []
+    assert len(stages["rejected"]) == 1
+    assert stages["rejected"][0]["stage"] == "checker"
+    assert stages["rejected"][0]["round"] == 1
+
+

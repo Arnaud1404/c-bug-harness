@@ -125,6 +125,18 @@ def format_runs(trace: list[dict], start: int) -> tuple[str, list[dict]]:
     return "\n\n".join(parts), runs
 
 
+def build_failed(trace: list[dict], start: int) -> bool:
+    """True when build_san ran in this round and never exited 0."""
+    saw_build = False
+    for record in trace[start:]:
+        for call in record["calls"]:
+            if call["tool"] == "build_san":
+                saw_build = True
+                if str(call.get("output", "")).startswith("exit 0"):
+                    return False
+    return saw_build
+
+
 def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dict],
                 write_report: bool = True, temperature: float | None = None) -> dict:
     workdir.mkdir(parents=True, exist_ok=True)
@@ -203,8 +215,8 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
                 })
                 break
             reason = clean_reason(check.get("reason")) if isinstance(check, dict) else "no valid answer"
-            if decision != "retry" or round_no == MAX_ROUNDS:
-                # A bug still sent back after the last round is dropped.
+            if decision != "retry" or round_no == MAX_ROUNDS or build_failed(trace, start):
+                # A bug still sent back after the last round, or whose build failed, is dropped.
                 stages["rejected"].append({
                     "stage": "checker", "round": round_no, "line": bug["line"],
                     "cwe": bug["cwe"], "tools": bug["tools"], "reason": reason,
