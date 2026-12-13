@@ -26,7 +26,6 @@ FACTS = [
     ("256 processus", "harness/docker.py", '"--pids-limit", "256"'),
     ("build b12767", "scripts/serve.sh", "server-cuda-b12767"),
     ("1024 tokens", "scripts/serve.sh", "REASONING_BUDGET:-1024"),
-    ("Q4\\_K\\_M", "models.lock", "Qwen3.5-9B-Q4_K_M.gguf"),
     ("Q4\\_0", "models.lock", "gemma-4-E4B-it-Q4_0.gguf"),
     ("\\texttt{0f11051}", "scripts/fetch.sh", "0f11051"),
     ("\\texttt{a76fcfb}", "harness/castle.py", "a76fcfb"),

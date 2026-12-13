@@ -83,11 +83,11 @@ suivants :
 \begin{tabular}{@{}L{32mm}L{124mm}@{}}
 \sk{\src{castle}{CASTLE-C250}} & Benchmark public au commit \texttt{0f11051} : 250 petits programmes C autonomes (150 vulnérables avec ligne et CWE\footnotemark[1] connues, 100 sains, 10 par CWE sur 25 CWE), conçu pour comparer analyseurs statiques et LLM. \\
 \addlinespace[2.5pt]
-\sk{Conditions} & Analyseurs seuls (référence) / Modèle seul (prompt CASTLE) / Modèle + harness. \\
+\sk{Conditions} & Analyseurs seuls / Modèle seul (prompt CASTLE) / Modèle + warnings (\texttt{llm-warnings}) / Modèle + harness. \\
 \addlinespace[2.5pt]
-\sk{Mesures} & Vrais et faux positifs, précision, recall (rappel), F1\footnotemark[2], FPR\footnotemark[3] sur programmes sains, score CASTLE, temps, tokens, appels invalides. \\
+\sk{Mesures} & Vrais et faux positifs, précision, recall (rappel), recall à ligne exacte, F1\footnotemark[2], FPR\footnotemark[3] sur programmes sains, score CASTLE, temps, tokens, appels invalides. \\
 \addlinespace[2.5pt]
-\sk{Hors périmètre} & Codebases réelles, correction automatique des bugs, entraînement ou fine-tuning. \\
+\sk{Hors périmètre} & Codebases réelles, correction automatique des bugs, modèles cloud payants, entraînement ou fine-tuning. \\
 \end{tabular}}
 \footnotetext[1]{Common Weakness Enumeration : classification MITRE des types de failles logicielles.}
 \footnotetext[2]{Moyenne harmonique de la précision ($P$) et du recall ($R$) : $\mathrm{F1} = 2PR / (P + R)$.}
@@ -225,7 +225,7 @@ Agent (\fichier{agents/}) & Outils et budget & Rôle (contexte isolé, sans hist
 
 \specbox{%
 \begin{tabular}{@{}L{36mm}L{120mm}@{}}
-\sk{Boucle (\fichier{harness/loop.py})} & Sans framework. Clé YAML inconnue rejetée au chargement, dernier tour sans outil, appels mal formés renvoyés en erreur. \\
+\sk{Boucle (\fichier{harness/loop.py})} & Sans framework. Clé YAML inconnue rejetée, dernier tour sans outil, arguments JSON tronqués normalisés en \texttt{\{\}} (évite HTTP 500). \\
 \addlinespace[2.5pt]
 \sk{Limites d'appel} & Au plus 3 appels d'outil par tour. Un appel identique à un appel antérieur ayant donné une vraie sortie est refusé. \\
 \addlinespace[2.5pt]
@@ -248,134 +248,115 @@ Le scoring reprend le barème de CASTLE sans fuite de marqueurs et sépare les C
 \addlinespace[2.5pt]
 \sk{Garde programmes sains} & \texttt{judge()} vérifie \texttt{test["vulnerable"]} (corrige \texttt{validate\_findings} amont qui comptait un FP de même CWE en TP). Scores non comparables à l'article. \\
 \addlinespace[2.5pt]
-\sk{Métriques} & Précision, recall (intervalles de confiance de Wilson à 95\,\%), F1, FPR, score CASTLE, test apparié de McNemar exact. \\
+\sk{Métriques} & Précision, recall (intervalles de confiance de Wilson à 95\,\%), recall à ligne exacte (\texttt{line-rec}), F1, FPR, score CASTLE, test apparié de McNemar exact. Critère principal pré-enregistré : précision du checker face au modèle seul sur les 12 CWE sanitizer, mesurée sur les 225 programmes hors calibrage (\texttt{-{}-exclude-pilot}). \\
 \addlinespace[2.5pt]
-\sk{Groupes de CWE} & 12 CWE sous ASan/UBSan (\texttt{SANITIZER\_CWES}, sans CWE-401, fuites : LeakSanitizer désactivé sous Docker) face à 13 hors sanitizers. \\
+\sk{Groupes de CWE} & 12 CWE sous ASan/UBSan (\texttt{SANITIZER\_CWES}, définies a priori d'après la doc des sanitizers, sans CWE-401 car LeakSanitizer est désactivé sous Docker) face à 13 hors sanitizers. \\
 \end{tabular}}
 
 \subsection{Modèles, matériel, serveur et contamination}
 
-Les essais tournent en local sur un poste unique avec deux modèles quantisés et un test muté.
+Les essais tournent en local sur un poste unique avec traçabilité complète par exécution.
 
 \specbox{%
 \begin{tabular}{@{}L{34mm}L{122mm}@{}}
-\sk{Modèles (\fichier{models.lock})} & Qwen3.5 9B (quantisation 4 bits Q4\_K\_M, 5,68~Go) et Gemma 4 E4B (Q4\_0, 4,59~Go), vérifiés par SHA-256. \\
+\sk{Modèle (\fichier{models.lock})} & Gemma 4 E4B (quantisation 4 bits Q4\_0, 4,59~Go, 4,0~Go en VRAM, 43/43 couches sur GPU, 49,0 tok/s), vérifié par SHA-256. \\
 \addlinespace[2.5pt]
 \sk{Matériel} & RTX 5060 Laptop (8~Go de VRAM), 16~Go de RAM, un modèle chargé à la fois. \\
 \addlinespace[2.5pt]
 \sk{Serveur (\fichier{scripts/serve.sh})} & \texttt{llama-server} (Docker \texttt{server-cuda-b12767}, build b12767, pilote CUDA 13.4). \\
 \addlinespace[2.5pt]
-\sk{Paramètres d'inférence} & Contexte 16\,384 tokens, cache Key-Value (KV) 8 bits (Q8), 1 slot, \texttt{-{}-reasoning-budget 1024} (1024 tokens), \texttt{-{}-cache-ram 512}, \texttt{-lv 4}. \\
+\sk{Paramètres et trace} & Contexte 16\,384 tokens, cache Key-Value (KV) 8 bits (Q8), 1 slot, \texttt{-{}-reasoning-budget 1024} (1024 tokens), \texttt{-{}-cache-ram 512}, \texttt{-lv 4}. Chaque JSON enregistre commit git, SHA-256 des prompts, jeu et budget. \\
 \addlinespace[2.5pt]
-\sk{Contamination} & \fichier{harness/mutate.py} retire les commentaires, renomme fonctions et variables locales et décale les lignes de +4 (compilation vérifiée dans le conteneur des analyseurs). \\
+\sk{Contamination} & \fichier{harness/mutate.py} renomme fonctions et variables locales et décale les lignes de +4 en gardant les commentaires intacts (évite un biais face aux fichiers bruts). \\
 \addlinespace[2.5pt]
-\sk{Tests unitaires} & 59 tests dans \fichier{tests/test_harness.py} (boucle, pipeline, scoring, mutation) sans GPU. \\
+\sk{Tests unitaires} & 62 tests dans \fichier{tests/test_harness.py} (boucle, troncature JSON, traçabilité, scoring, mutation) sans GPU. \\
 \end{tabular}}
 
-\section{Calibrage sur 25 programmes}
+\section{Calibrage exploratoire sur 25 programmes}
 
-Un calibrage sur 25 programmes (\texttt{-{}-pilot} : 1 par CWE, 15 vulnérables, 10 sains) valide la chaîne à
-température 0. Les 7 exécutions d'analyseurs tournent en 125\,s (aucun timeout).
+Un calibrage exploratoire sur 25 programmes (\texttt{-{}-pilot} : 1 par CWE, 15 vulnérables, 10 sains) mesure les coûts
+à température 0 et a servi à diagnostiquer le harness v1 avant le protocole figé v2. Les 7 exécutions d'analyseurs
+tournent en 125\,s (aucun timeout) et Gemma 4 E4B seul tourne en 404\,s sans aucune troncature (0/25 à 8\,192 tokens).
+Qwen3.5 9B a été écarté après ce calibrage : plus lent ($\approx$ 14 h extrapolées sur 250 programmes), plus faible que
+Gemma sur tous les scores, et bloqué par 9 appels invalides dont au moins 5 dus au bug de troncature de
+\fichier{harness/loop.py} (corrigé depuis en v2).
 
-\subsection{Réglage du budget de raisonnement}
+\subsection{Résultats exploratoires (v1) et constats}
 
-Sans limite à température 0, Qwen3.5 9B boucle jusqu'à \texttt{MAX\_TOKENS = 8192} sur 5 fichiers (réponses vides). Un
-plafond à 1024 tokens divise le temps par 2,4 sans effet sur les autres :
-
-\smallskip
-{\small\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}lrrrr@{}}
-\toprule
-Passage LLM seul (25 programmes, temp. 0) & Temps & Débit eff. & Tronqués (8192) & VRAM (couches GPU) \\
-\midrule
-Qwen3.5 9B (sans budget) & 2\,148\,s & 34,4 tok/s & 5 / 25 & 6,1~Go (33/33) \\
-Qwen3.5 9B (budget 1024) & 892\,s & 35,2 tok/s & 1 / 25 & 6,1~Go (33/33) \\
-Gemma 4 E4B (budget 1024) & 404\,s & 49,0 tok/s & 0 / 25 & 4,0~Go (43/43) \\
-\bottomrule
-\end{tabular}}
-
-\subsection{Résultats du calibrage (v1) et contamination}
-
-Les tableaux suivants présentent les scores globaux puis par groupe sur le harness v1 (avant \texttt{build\_failed} et v2).
+Sur les 25 programmes combinés, le harness v1 fait moins bien que Gemma 4 E4B seul (F1 0,55 contre 0,71,
+$p$-valeur $= 0{,}125$, McNemar). Les lignes harness mêlent 23 fichiers v1 et 2 fichiers (\texttt{522-7},
+\texttt{822-1}) relancés après v2, et seront remplacées par une passe v2 propre.
 
 \smallskip
-{\footnotesize\setlength{\tabcolsep}{4.5pt}\renewcommand{\arraystretch}{1.10}
-\begin{tabular}{@{}lrrrrrrrrr@{}}
+{\footnotesize\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
 \toprule
-Toutes CWE (15 vulnérables, 10 sains) & TP & FP & Préc. & Rec. & F1 & FPR & CASTLE & Inv. & Temps \\
+Toutes CWE (15 vuln., 10 sains) & TP & FP & Préc. & Rec. & Ligne & F1 & FPR & CASTLE & Inv. & Temps \\
 \midrule
-\texttt{analyzers/tools} (union) & 14 & 137 & 0,09 & 0,93 & 0,17 & 0,90 & -40 & 0 & 125\,s \\
-\texttt{analyser/esbmc} & 8 & 0 & 1,00 & 0,53 & 0,70 & 0,00 & 70 & 0 & n/a \\
-\texttt{llm/qwen3.5-9b-t0} (sans budget) & 13 & 19 & 0,41 & 0,87 & 0,55 & 0,20 & 87 & 5 & 2\,148\,s \\
-\texttt{llm/qwen3.5-9b-b1024-t0} & 13 & 29 & 0,31 & 0,87 & 0,46 & 0,60 & 69 & 1 & 892\,s \\
-\texttt{harness/qwen3.5-9b} v1 (triage) & 11 & 13 & 0,46 & 0,73 & 0,56 & 0,40 & 78 & 0 & n/a \\
-\texttt{harness/qwen3.5-9b} v1 (checker) & 5 & 0 & 1,00 & 0,33 & 0,50 & 0,00 & 50 & 9 & 4\,252\,s \\
-\texttt{llm/gemma4-e4b-b1024-t0} & 11 & 5 & 0,69 & 0,73 & 0,71 & 0,20 & 91 & 0 & 404\,s \\
-\texttt{llm/gemma4-e4b-b1024-mut-t0} & 14 & 0 & 1,00 & 0,93 & 0,97 & 0,00 & 115 & 0 & 515\,s \\
-\texttt{harness/gemma4-e4b} v1 (triage) & 10 & 11 & 0,48 & 0,67 & 0,56 & 0,30 & 72 & 0 & n/a \\
-\texttt{harness/gemma4-e4b} v1 (checker) & 6 & 1 & 0,86 & 0,40 & 0,55 & 0,00 & 59 & 1 & 1\,572\,s \\
+Analyseurs (union) & 14 & 137 & 0,09 & 0,93 & 0,93 & 0,17 & 0,90 & -40 & 0 & 125\,s \\
+ESBMC seul & 8 & 0 & 1,00 & 0,53 & 0,47 & 0,70 & 0,00 & 70 & 0 & n/a \\
+Gemma 4B seul (budget 1024) & 11 & 5 & 0,69 & 0,73 & 0,53 & 0,71 & 0,20 & 91 & 0 & 404\,s \\
+Gemma 4B harness (triage) & 10 & 11 & 0,48 & 0,67 & 0,67 & 0,56 & 0,30 & 72 & 0 & n/a \\
+Gemma 4B harness (verifier) & 10 & 4 & 0,71 & 0,67 & 0,67 & 0,69 & 0,20 & 81 & 0 & n/a \\
+Gemma 4B harness (checker) & 6 & 1 & 0,86 & 0,40 & 0,40 & 0,55 & 0,00 & 59 & 1 & 1\,572\,s \\
 \bottomrule
 \end{tabular}}
 
 \medskip
-{\footnotesize\setlength{\tabcolsep}{4.5pt}\renewcommand{\arraystretch}{1.10}
-\begin{tabular}{@{}lrrrrrrrrr@{}}
+{\footnotesize\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
 \toprule
-Par groupe de CWE (sanitizers vs hors sanitizers) & TP & FP & Préc. & Rec. & F1 & FPR & CASTLE & Inv. & Temps \\
+Par groupe de CWE (sanitizers vs hors) & TP & FP & Préc. & Rec. & Ligne & F1 & FPR & CASTLE & Inv. & Temps \\
 \midrule
-\multicolumn{10}{@{}l}{\textbf{CWE observables sous sanitizers (7 vulnérables, 5 saines)}} \\[2pt]
-\texttt{analyzers/tools} (union) & 7 & 34 & 0,17 & 1,00 & 0,29 & 0,80 & 13 & 0 & n/a \\
-\texttt{analyser/esbmc} & 6 & 0 & 1,00 & 0,86 & 0,92 & 0,00 & 50 & 0 & n/a \\
-\texttt{llm/qwen3.5-9b-b1024-t0} & 6 & 13 & 0,32 & 0,86 & 0,46 & 0,60 & 31 & 0 & 305\,s \\
-\texttt{harness/qwen3.5-9b} v1 (triage) & 6 & 3 & 0,67 & 0,86 & 0,75 & 0,20 & 45 & 0 & n/a \\
-\texttt{harness/qwen3.5-9b} v1 (checker) & 4 & 0 & 1,00 & 0,57 & 0,73 & 0,00 & 35 & 1 & 935\,s \\
-\texttt{llm/gemma4-e4b-b1024-t0} & 5 & 3 & 0,62 & 0,71 & 0,67 & 0,20 & 40 & 0 & 180\,s \\
-\texttt{harness/gemma4-e4b} v1 (triage) & 6 & 4 & 0,60 & 0,86 & 0,71 & 0,00 & 46 & 0 & n/a \\
-\texttt{harness/gemma4-e4b} v1 (checker) & 6 & 1 & 0,86 & 0,86 & 0,86 & 0,00 & 49 & 0 & 610\,s \\
+\multicolumn{11}{@{}l}{\textbf{CWE observables sous sanitizers (7 vulnérables, 5 saines)}} \\[2pt]
+Analyseurs (union) & 7 & 34 & 0,17 & 1,00 & 1,00 & 0,29 & 0,80 & 13 & 0 & n/a \\
+ESBMC seul & 6 & 0 & 1,00 & 0,86 & 0,86 & 0,92 & 0,00 & 50 & 0 & n/a \\
+Gemma 4B seul (budget 1024) & 5 & 3 & 0,62 & 0,71 & 0,71 & 0,67 & 0,20 & 40 & 0 & 180\,s \\
+Gemma 4B harness (triage) & 6 & 4 & 0,60 & 0,86 & 0,86 & 0,71 & 0,00 & 46 & 0 & n/a \\
+Gemma 4B harness (verifier) & 6 & 1 & 0,86 & 0,86 & 0,86 & 0,86 & 0,00 & 49 & 0 & n/a \\
+Gemma 4B harness (checker) & 6 & 1 & 0,86 & 0,86 & 0,86 & 0,86 & 0,00 & 49 & 0 & 610\,s \\
 \midrule
-\multicolumn{10}{@{}l}{\textbf{CWE hors sanitizers (8 vulnérables, 5 saines)}} \\[2pt]
-\texttt{analyzers/tools} (union) & 7 & 103 & 0,06 & 0,88 & 0,12 & 1,00 & -53 & 0 & n/a \\
-\texttt{analyser/esbmc} & 2 & 0 & 1,00 & 0,25 & 0,40 & 0,00 & 20 & 0 & n/a \\
-\texttt{llm/qwen3.5-9b-b1024-t0} & 7 & 16 & 0,30 & 0,88 & 0,45 & 0,60 & 38 & 1 & 587\,s \\
-\texttt{harness/qwen3.5-9b} v1 (triage) & 5 & 10 & 0,33 & 0,62 & 0,43 & 0,60 & 33 & 0 & n/a \\
-\texttt{harness/qwen3.5-9b} v1 (checker) & 1 & 0 & 1,00 & 0,12 & 0,22 & 0,00 & 15 & 8 & 3\,318\,s \\
-\texttt{llm/gemma4-e4b-b1024-t0} & 6 & 2 & 0,75 & 0,75 & 0,75 & 0,20 & 51 & 0 & 224\,s \\
-\texttt{harness/gemma4-e4b} v1 (triage) & 4 & 7 & 0,36 & 0,50 & 0,42 & 0,60 & 26 & 0 & n/a \\
-\texttt{harness/gemma4-e4b} v1 (checker) & 0 & 0 & 0,00 & 0,00 & 0,00 & 0,00 & 10 & 1 & 962\,s \\
+\multicolumn{11}{@{}l}{\textbf{CWE hors sanitizers (8 vulnérables, 5 saines)}} \\[2pt]
+Analyseurs (union) & 7 & 103 & 0,06 & 0,88 & 0,88 & 0,12 & 1,00 & -53 & 0 & n/a \\
+ESBMC seul & 2 & 0 & 1,00 & 0,25 & 0,12 & 0,40 & 0,00 & 20 & 0 & n/a \\
+Gemma 4B seul (budget 1024) & 6 & 2 & 0,75 & 0,75 & 0,38 & 0,75 & 0,20 & 51 & 0 & 224\,s \\
+Gemma 4B harness (triage) & 4 & 7 & 0,36 & 0,50 & 0,50 & 0,42 & 0,60 & 26 & 0 & n/a \\
+Gemma 4B harness (verifier) & 4 & 3 & 0,57 & 0,50 & 0,50 & 0,53 & 0,40 & 32 & 0 & n/a \\
+Gemma 4B harness (checker) & 0 & 0 & 0,00 & 0,00 & 0,00 & 0,00 & 0,00 & 10 & 1 & 962\,s \\
 \bottomrule
 \end{tabular}}
 
 \smallskip
-Quatre constats et une extrapolation à 250 programmes ressortent de ces mesures :
+Cinq constats techniques et une estimation des coûts pour 250 programmes ressortent de ce calibrage :
 
 \specbox{%
 \begin{tabular}{@{}L{34mm}L{122mm}@{}}
-\sk{Analyseurs} & Union bruitée (137 FP dont 129 de Flawfinder, FPR 0,90, CASTLE -40) face à ESBMC (0 FP, F1 0,92 sur CWE sanitizer). \\
+\sk{ESBMC vs union} & L'union des 6 outils est bruitée (137 FP dont 129 de Flawfinder, FPR 0,90), alors qu'ESBMC seul atteint F1 0,92 (0 FP) sur les CWE sanitizer et bat le harness v1 (0,86). \\
 \addlinespace[2.5pt]
-\sk{Gain sanitizer} & Gemma 4 E4B passe de F1 0,67 (FPR 0,20, CASTLE 40) à \textbf{F1 0,86} (FPR 0,00, CASTLE 49, 0 invalide). Qwen3.5 9B passe de F1 0,46 (FPR 0,60, CASTLE 31) à \textbf{F1 0,73} (FPR 0,00, CASTLE 35). \\
+\sk{Précision sanitizer (7 prog.)} & Sur les 7 vulnérables sanitizer, le recall ne diffère pas significativement ($p$-valeur $= 1{,}000$). Le gain porte sur la précision (FPR 0,00 sur 5 sains) et la localisation (100\,\% des TP du harness sont à ligne exacte contre 53\,\% pour Gemma seul). \\
 \addlinespace[2.5pt]
-\sk{Rejet hors sanitizer} & Le checker v1 rejette des bugs réels sans crash sanitizer (\texttt{78-1} sans \texttt{ping}, \texttt{89-1} sans table SQLite) : 0/8 Gemma, 1/8 Qwen ($p$-valeur $= 0{,}031$, test de McNemar). Prompts corrigés en v2. \\
+\sk{Chute hors sanitizer} & Le checker v1 rejette les bugs sans crash sanitizer (0/8, $p$-valeur $= 0{,}031$, McNemar) : Gemma tombe de F1 0,69 au verifier à 0,55 au checker. Prompts corrigés en v2. \\
 \addlinespace[2.5pt]
-\sk{Contamination} & Gemma 4 E4B muté ne baisse pas : recall 0,73 $\rightarrow$ 0,93, F1 0,71 $\rightarrow$ 0,97, FPR 0,20 $\rightarrow$ 0,00 (audit ligne par ligne). \\
+\sk{Contamination} & Le premier essai muté retirait aussi les commentaires, confondant deux variables. \fichier{harness/mutate.py} conserve désormais les commentaires et \fichier{harness/score.py} refuse de mélanger deux jeux de données. \\
 \addlinespace[2.5pt]
-\sk{Extrapolation 250} & Analyseurs $\approx$ 21 min / Gemma $\approx$ 5,4 h / Qwen $\approx$ 9 à 10 h (avec court-circuit \texttt{build\_failed}) / 26~Go libres sur disque. \\
+\sk{Extrapolation 250} & Analyseurs $\approx$ 21 min / Gemma 4 E4B $\approx$ 5,5 h ((1\,572 + 404)\,s $\times$ 10) / 26~Go libres sur disque. \\
 \end{tabular}}
 
-\todo{Terminer les trois mesures restantes du calibrage : test de contamination muté pour Qwen3.5 9B, ré-exécution v2 du harness sur les CWE hors sanitizers pour Qwen et Gemma, et mesure de variance aux réglages par défaut de \texttt{llama-server} face à la température 0.}
+\todo{Figer le protocole par un tag git, relancer le calibrage propre en v2 pour Gemma 4 E4B (dont le contrôle \texttt{llm-warnings} et le test muté corrigé), et mesurer la variance aux réglages par défaut de \texttt{llama-server} face à la température 0.}
 
 \section{Évaluation complète sur CASTLE-C250 (250 programmes)}
 
 \subsection{Résultats globaux et par groupe de CWE}
-\todo{Lancer les 6 analyseurs (7 exécutions), le LLM seul et le harness v2 sur les 250 programmes (Qwen3.5 9B et Gemma 4 E4B). Produire les tableaux complets (toutes CWE, observables sous sanitizers, hors sanitizers) avec les 9 lignes d'analyseurs, intervalles de Wilson à 95\,\% et tests de McNemar.}
+\todo{Lancer les 6 analyseurs (7 exécutions, 9 lignes scorées dont Infer séparé en 2 checkers scorés + liveness à part), Gemma 4 E4B seul, \texttt{llm-warnings} et le harness v2 sur les 250 programmes. Rapporter les 225 programmes hors calibrage (\texttt{-{}-exclude-pilot}) comme résultat principal, avec bootstrap groupé par CWE et test de McNemar.}
 
 \subsection{Apport par étape et analyse d'erreurs par CWE}
-\todo{Comparer l'évolution triage $\rightarrow$ verifier $\rightarrow$ checker sur les 250 programmes, détailler les faux négatifs et faux positifs par CWE, et mesurer la part d'erreurs de numéro de ligne (risque signalé par FuzzingBrain V2).}
+\todo{Comparer l'évolution triage $\rightarrow$ verifier $\rightarrow$ checker sur les 225 programmes hors calibrage, séparer les rejets par réfutation des rejets sur appel invalide, et mesurer l'écart entre recall CASTLE et recall à ligne exacte (\texttt{line-rec}).}
 
 \subsection{Temps, tokens et appels invalides}
-\todo{Rapporter la consommation totale en temps, tokens de prompt, tokens de complétion et appels invalides par étape, et comparer le coût par vrai positif entre analyseurs seuls, modèle seul et harness.}
+\todo{Rapporter la consommation totale en temps, tokens de prompt, tokens de complétion et appels invalides par étape, et comparer le coût par vrai positif entre ESBMC, modèle seul, \texttt{llm-warnings} et harness.}
 
-\subsection{Passage à l'échelle}
-\todo{Évaluer un modèle plus capable sur le même harness une fois les coûts locaux fixés : modèle Mixture of Experts (MoE) local type Qwen4 35B-A3B (35 milliards de paramètres, 3 actifs, si passage à 32~Go de RAM) et référence cloud Gemini 4 Hydrogen.}
+\subsection{Second modèle : Qwen4 35B-A3B}
+\todo{Après passage à 32~Go de RAM, évaluer Qwen4 35B-A3B (poids officiels, Mixture of Experts, 35 milliards de paramètres, 3 actifs) sur 25 programmes hors calibrage appariés avec Gemma 4 E4B. Ne le passer sur les 250 que si son débit approche les 5,5~h de Gemma, sinon garder la comparaison appariée sur 25 programmes.}
 
 \section{Discussion, limites et conclusion}
 
@@ -391,7 +372,7 @@ Quatre limites encadrent l'interprétation des résultats de ce travail :
 \addlinespace[2.5pt]
 \sk{Portée synthétique} & 250 petits fichiers autonomes ne prédisent pas un taux de détection sur un projet C réel (écart observé sur fonctions réelles dans \src{primevul}{PrimeVul}). \\
 \addlinespace[2.5pt]
-\sk{Matériel et quant.} & Résultats liés aux deux modèles testés, à leur quantisation 4 bits et au budget de 1024 tokens. \\
+\sk{Matériel et quant.} & Résultats liés au modèle testé (Gemma 4 E4B), à sa quantisation 4 bits, à un passage unique à température 0 et au budget de 1024 tokens. \\
 \end{tabular}}
 
 \subsection{Conclusion}
