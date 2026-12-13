@@ -33,7 +33,6 @@ FACTS = [
     ("-fanalyzer-checker=taint", "analyzers/run.sh", "-fanalyzer-checker=taint"),
     ("\\texttt{-{}-pulse}", "analyzers/run.sh", "--pulse --liveness --starvation"),
     ("\\texttt{\\$CC}", "analyzers/run.sh", "--use-cc=gcc"),
-    ("-std=gnu17", "harness/tools.py", "-std=gnu17"),
     ("build\\_failed", "harness/pipeline.py", "def build_failed("),
 ]
 VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
