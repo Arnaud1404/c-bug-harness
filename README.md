@@ -85,7 +85,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 ## Status and limits
 
 - Tested: `tests/test_harness.py` (62 tests) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, and mutation without GPU. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
-- Pilot run completed on 25 programs (1 per CWE): analysers, bare LLM, and harness v1. Exploratory v1 findings motivated dropping Qwen3.5 9B and landing v2 fixes (`build_failed`, non-sanitizer checker rules, truncated tool-call HTTP 500 fix, and comment-preserving mutation).
-- Not run yet: clean Gemma 4 E4B v2 pilot rerun on the frozen protocol, `llm-warnings` control, and the full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`).
+- Pilot run completed on 25 programs (1 per CWE) on `protocol-v2-freeze` (`e93b013`): analysers, Gemma 4 E4B `llm`, `llm-warnings`, `harness` v2 (0 invalid calls), and comment-preserving mutated `llm`. Qwen3.5 9B was dropped after exploratory v1 calibration.
+- Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`), default-temperature variance check, and the planned Qwen4 35B-A3B comparison after a 32 GB RAM upgrade.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for these two models at this quantisation.
