@@ -166,17 +166,6 @@ def sanitize_tool_calls(calls: list) -> tuple[list[dict], list[tuple[str, str | 
         raw_name = fn.get("name") if isinstance(fn, dict) else None
         tool = raw_name if isinstance(raw_name, str) and raw_name else None
         raw_args = fn.get("arguments") if isinstance(fn, dict) else None
-        if isinstance(raw_args, str):
-            args_text = raw_args
-        elif raw_args is None:
-            args_text = "{}"
-        else:
-            args_text = json.dumps(raw_args, default=str)
-        sanitized.append({
-            "id": call_id,
-            "type": "function",
-            "function": {"name": tool or "", "arguments": args_text},
-        })
         try:
             if tool and (raw_args is None or isinstance(raw_args, str)):
                 arguments = json.loads(raw_args or "{}")
@@ -184,6 +173,13 @@ def sanitize_tool_calls(calls: list) -> tuple[list[dict], list[tuple[str, str | 
                 arguments = None
         except (json.JSONDecodeError, TypeError):
             arguments = None
+        # Strict Jinja templates (llama-server) fail with HTTP 500 on truncated/non-object JSON arguments.
+        safe_args_text = json.dumps(arguments) if isinstance(arguments, dict) else "{}"
+        sanitized.append({
+            "id": call_id,
+            "type": "function",
+            "function": {"name": tool or "", "arguments": safe_args_text},
+        })
         parsed.append((call_id, tool, arguments))
     return sanitized, parsed
 

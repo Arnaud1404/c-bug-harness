@@ -1004,3 +1004,21 @@ def test_pipeline_does_not_retry_after_failed_build(monkeypatch, tmp_path):
     assert stages["rejected"][0]["round"] == 1
 
 
+def test_loop_sanitizes_truncated_tool_call_arguments(server):
+    truncated = {"id": "c_trunc", "type": "function",
+                 "function": {"name": "run_input", "arguments": '{"args": ["unterminated'}}
+    non_obj = {"id": "c_list", "type": "function",
+               "function": {"name": "run_input", "arguments": "[1, 2]"}}
+    server.replies = [reply(calls=[truncated, non_obj]), reply('{"verdict": "refuted"}')]
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, lambda args, stdin: "exit 0")}
+    assert loop.run_agent("verifier", "task", tools, []) == '{"verdict": "refuted"}'
+    assistant_msg = server.seen[1]["messages"][2]
+    for entry in assistant_msg["tool_calls"]:
+        assert entry["function"]["arguments"] == "{}"
+        assert json.loads(entry["function"]["arguments"]) == {}
+    assert server.seen[1]["messages"][3]["content"].startswith("error:")
+    assert server.seen[1]["messages"][4]["content"].startswith("error:")
+
+
+
