@@ -46,7 +46,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
 - **Analysers alone**: the 6 analysers with no model, as the reference.
-- **Scores**: precision, recall, line-exact recall (`line-rec`), F1, false-positive rate (FPR) on clean programs, CASTLE score, time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget.
+- **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score, time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget.
 
 Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models.
 

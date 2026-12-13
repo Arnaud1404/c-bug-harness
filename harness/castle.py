@@ -99,6 +99,18 @@ def line_hit(test: dict, findings: list[dict]) -> bool:
     return False
 
 
+def strict_hit(test: dict, findings: list[dict], groups: dict[int, set[int]]) -> bool:
+    """True when one relevant finding has both a vulnerable line and a related
+    CWE. Not a CASTLE metric: judge() accepts either one."""
+    if not test["vulnerable"]:
+        return False
+    for f in findings:
+        if (f.get("severity", "").lower() in RELEVANT and f["line"] != 0 and f["line"] in test["lines"]
+                and f["cwe"] in groups[test["cwe"]]):
+            return True
+    return False
+
+
 def judge(test: dict, findings: list[dict], groups: dict[int, set[int]]) -> dict:
     """charts.ipynb validate_findings: one tp at most per program, every other
     finding is a fp. A finding matches on the line or on a related CWE.

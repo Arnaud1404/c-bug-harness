@@ -3,8 +3,10 @@
 Prints All CWEs, plus Sanitizer-observable and Non-sanitizer CWE tables when
 populated. One row per analyser (with Infer split by checker), per condition
 and model, and per harness stage. Precision and recall carry 95% Wilson
-intervals, FPR reports false-positive rate on clean programs, prompt and
-completion tokens are listed separately, and invalid responses are counted.
+intervals, line-rec counts a finding on a vulnerable line and strict-rec one
+on a vulnerable line with a related CWE (CASTLE accepts either). FPR reports
+false-positive rate on clean programs, prompt and completion tokens are
+listed separately, and invalid responses are counted.
 For each model, McNemar's exact test compares "llm" with the harness on the
 paired vulnerable programs in each table.
 
@@ -24,10 +26,10 @@ from harness.analyze import RUNS
 from harness.normalize import SCORED_TOOLS
 
 TABLE_HEADER = (
-    "| run | programs | TP | FN | FP | TN | precision (95% CI) | recall (95% CI) | line-rec | F1 | FPR "
+    "| run | programs | TP | FN | FP | TN | precision (95% CI) | recall (95% CI) | line-rec | strict-rec | F1 | FPR "
     "| CASTLE score | invalid | prompt tok | compl tok | s |"
 )
-TABLE_SEP = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+TABLE_SEP = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 LEGACY_DATASET = "data/castle"
 
 
@@ -81,15 +83,19 @@ def invalid_count(records: list[dict]) -> int:
 def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, records: list[dict]) -> tuple:
     results = []
     line_hits = 0
+    strict_hits = 0
     for test, found in zip(tests, findings, strict=True):
         results.append(castle.judge(test, found, groups))
         if castle.line_hit(test, found):
             line_hits += 1
+        if castle.strict_hit(test, found, groups):
+            strict_hits += 1
     s = castle.score(tests, results)
     precision = s["tp"] / (s["tp"] + s["fp"]) if s["tp"] + s["fp"] else 0.0
     vuln_n = s["tp"] + s["fn"]
     recall = s["tp"] / vuln_n if vuln_n else 0.0
     line_rec = f"{line_hits / vuln_n:.2f}" if vuln_n else "n/a"
+    strict_rec = f"{strict_hits / vuln_n:.2f}" if vuln_n else "n/a"
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     clean_n = 0
     for test in tests:
@@ -108,7 +114,7 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
     line = (
         f"| {name} | {len(tests)} | {s['tp']} | {s['fn']} | {s['fp']} | {s['tn']} | "
         f"{precision:.2f} ({wilson(s['tp'], s['tp'] + s['fp'])}) | "
-        f"{recall:.2f} ({wilson(s['tp'], vuln_n)}) | {line_rec} | {f1:.2f} | {fpr} | {s['score']} | "
+        f"{recall:.2f} ({wilson(s['tp'], vuln_n)}) | {line_rec} | {strict_rec} | {f1:.2f} | {fpr} | {s['score']} | "
         f"{invalids} | {prompt_tokens} | {completion_tokens} | {seconds:.0f} |"
     )
     return line, results

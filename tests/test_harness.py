@@ -552,19 +552,37 @@ def test_score_row_includes_precision_ci_fpr_invalid_and_split_tokens():
     cells = []
     for part in line.strip("|").split("|"):
         cells.append(part.strip())
-    # run | n | TP | FN | FP | TN | prec | rec | line-rec | F1 | FPR | score | inv | ptok | ctok | s
+    # run | n | TP | FN | FP | TN | prec | rec | line-rec | strict-rec | F1 | FPR | score | inv | ptok | ctok | s
     assert cells[0] == "harness/demo"
     assert cells[1:6] == ["3", "1", "0", "1", "1"]
     assert cells[6] == "0.50 (9-91%)"
     assert cells[7] == "1.00 (21-100%)"
     assert cells[8] == "1.00"
-    assert cells[9] == "0.67"
-    assert cells[10] == "0.50"
-    assert cells[11] == "10"  # 5*1 - 1*1 + 2*1 + bonus 4
-    assert cells[12:] == ["2", "120", "45", "3"]
+    assert cells[9] == "1.00"
+    assert cells[10] == "0.67"
+    assert cells[11] == "0.50"
+    assert cells[12] == "10"  # 5*1 - 1*1 + 2*1 + bonus 4
+    assert cells[13:] == ["2", "120", "45", "3"]
     # When there are no clean programs, FPR is n/a.
     no_clean_line, _ = score.row("harness/vuln", [tests[0]], [findings[0]], groups, records)
     assert "| n/a | 9 |" in no_clean_line
+
+
+def test_strict_recall_needs_the_line_and_a_related_cwe():
+    groups = {125: {125, 787}, 0: set()}
+    tests = [{"vulnerable": True, "lines": [7], "cwe": 125}] * 3
+    findings = [
+        [{"line": 7, "cwe": 689, "severity": ""}],  # line only: CASTLE tp, not strict
+        [{"line": 2, "cwe": 125, "severity": ""}],  # CWE only: CASTLE tp, not strict
+        [{"line": 7, "cwe": 787, "severity": ""}],  # line and related CWE
+    ]
+    line, _ = score.row("llm/demo", tests, findings, groups, [])
+    cells = []
+    for part in line.strip("|").split("|"):
+        cells.append(part.strip())
+    assert cells[7].startswith("1.00")
+    assert cells[8] == "0.67"
+    assert cells[9] == "0.33"
 
 
 def test_score_main_prints_stratified_tables_fpr_and_mcnemar(monkeypatch, tmp_path, capsys):
