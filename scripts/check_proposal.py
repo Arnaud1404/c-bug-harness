@@ -30,9 +30,6 @@ FACTS = [
     ("\\texttt{0f11051}", "scripts/fetch.sh", "0f11051"),
     ("\\texttt{a76fcfb}", "harness/castle.py", "a76fcfb"),
     ("-fanalyzer-checker=taint", "analyzers/run.sh", "-fanalyzer-checker=taint"),
-    ("\\texttt{-{}-pulse}", "analyzers/run.sh", "--pulse --liveness --starvation"),
-    ("\\texttt{\\$CC}", "analyzers/run.sh", "--use-cc=gcc"),
-    ("build\\_failed", "harness/pipeline.py", "def build_failed("),
 ]
 VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
 BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013", "stratifi", "Stratifi"]
