@@ -32,7 +32,7 @@ FACTS = [
     ("-fanalyzer-checker=taint", "analyzers/run.sh", "-fanalyzer-checker=taint"),
 ]
 VERSIONS = ["2.0.20", "2.22.0", "16.2.0", "23.1.6", "1.3.0", "8.8"]
-BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013", "stratifi", "Stratifi"]
+BANNED = ["Semgrep CE &", "exerce", "Frama-C", "\u2014", "\u2013", "stratifi", "Stratifi", "xploratoire"]
 
 
 def main() -> int:
