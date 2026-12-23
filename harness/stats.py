@@ -1,0 +1,291 @@
+"""Statistics on the runs that harness.score does not print.
+
+  python -m harness.stats --llm gemma4-e4b-v2-t0 --harness gemma4-e4b-v2-t0 [--pilot | --exclude-pilot]
+  python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3 [--pilot | --exclude-pilot]
+
+The first form compares the harness with the model alone: bootstrap interval
+on the precision gap, the stage where each real bug is lost, the reasons of
+the rejections, and the cost per true positive. The second one gives the
+spread of the scores over runs of one condition.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import statistics
+import sys
+
+from harness import castle, run
+from harness.analyze import RUNS
+
+STAGES = ("triage", "verifier", "checker")
+RESAMPLES = 10_000
+Counts = dict[str, tuple[int, int]]  # program id -> (tp, fp)
+
+
+def precision(tp: int, fp: int) -> float | None:
+    return tp / (tp + fp) if tp + fp else None
+
+
+def bootstrap_precision_gap(base: Counts, other: Counts, cluster: dict[str, int],
+                            resamples: int = RESAMPLES, seed: int = 0) -> tuple[float, float, float] | None:
+    """Precision of other minus base, with its 95% percentile interval.
+    Whole CWEs are drawn, because programs of one CWE look alike and count
+    for less than independent ones. Both conditions keep the same draw, as
+    they ran on the same programs. None when a precision is undefined."""
+    if set(base) != set(other):
+        raise ValueError("both conditions need the same programs")
+    sums: dict[int, list[int]] = {}
+    for pid in base:
+        total = sums.setdefault(cluster[pid], [0, 0, 0, 0])
+        for i, value in enumerate((*base[pid], *other[pid])):
+            total[i] += value
+    clusters = list(sums.values())
+
+    def gap(drawn: list[list[int]]) -> float | None:
+        base_tp = base_fp = other_tp = other_fp = 0
+        for a, b, c, d in drawn:
+            base_tp += a
+            base_fp += b
+            other_tp += c
+            other_fp += d
+        first = precision(base_tp, base_fp)
+        second = precision(other_tp, other_fp)
+        return None if first is None or second is None else second - first
+
+    observed = gap(clusters)
+    if observed is None:
+        return None
+    rng = random.Random(seed)
+    gaps = []
+    for _ in range(resamples):
+        value = gap(rng.choices(clusters, k=len(clusters)))
+        if value is not None:
+            gaps.append(value)
+    gaps.sort()
+    return observed, gaps[int(0.025 * len(gaps))], gaps[min(int(0.975 * len(gaps)), len(gaps) - 1)]
+
+
+def judge(test: dict, findings: list[dict], groups: dict) -> dict:
+    """castle.judge, for stage findings too: those carry no severity."""
+    kept = []
+    for f in findings:
+        kept.append({**f, "severity": f.get("severity", "")})
+    return castle.judge(test, kept, groups)
+
+
+def load(condition: str, label: str, tests: dict[str, dict]) -> dict[str, dict]:
+    records = {}
+    for path in sorted((RUNS / condition / label).glob("*.json")):
+        if path.stem in tests:
+            records[path.stem] = json.loads(path.read_text(encoding="utf-8"))
+    if not records:
+        raise SystemExit(f"no record in runs/{condition}/{label}")
+    return records
+
+
+def counts(records: dict[str, dict], tests: dict[str, dict], groups: dict) -> Counts:
+    out = {}
+    for pid, record in records.items():
+        result = judge(tests[pid], record["findings"], groups)
+        out[pid] = (result["tp"], result["fp"])
+    return out
+
+
+def bug_losses(records: dict[str, dict], tests: dict[str, dict], groups: dict) -> dict[str, list[str]]:
+    """Vulnerable programs by the stage after which their bug is gone, and
+    "found" for those the checker still holds."""
+    lost: dict[str, list[str]] = {"triage": [], "verifier": [], "checker": [], "found": []}
+    for pid, record in records.items():
+        if not tests[pid]["vulnerable"]:
+            continue
+        where = "found"
+        for stage in STAGES:
+            if not judge(tests[pid], record["stages"][stage], groups)["tp"]:
+                where = stage
+                break
+        lost[where].append(pid)
+    return lost
+
+
+def rejections(records: dict[str, dict]) -> dict[str, int]:
+    """Rejected findings by cause. "invalid" is an answer the pipeline could
+    not read, which says nothing about the bug."""
+    out = {"triage": 0, "harness": 0, "verifier refuted": 0, "verifier invalid": 0,
+           "checker": 0, "checker invalid": 0}
+    for record in records.values():
+        for item in record["stages"]["rejected"]:
+            stage = item["stage"]
+            if stage == "verifier":
+                stage = "verifier invalid" if item["reason"] == "no valid answer" else "verifier refuted"
+            elif stage == "checker" and item["reason"] == "no valid answer":
+                stage = "checker invalid"
+            out[stage] += 1
+    return out
+
+
+def cost(records: dict[str, dict]) -> dict[str, dict]:
+    """Model calls, tokens and model seconds by agent. The time of the tool
+    containers is in the record's "seconds" only."""
+    out: dict[str, dict] = {}
+    for record in records.values():
+        for call in record["trace"]:
+            total = out.setdefault(call["agent"], {"calls": 0, "prompt": 0, "completion": 0, "seconds": 0.0})
+            total["calls"] += 1
+            total["prompt"] += call.get("prompt_tokens", 0)
+            total["completion"] += call.get("completion_tokens", 0)
+            total["seconds"] += call.get("seconds", 0.0)
+    return out
+
+
+def summary(records: dict[str, dict], tests: dict[str, dict], groups: dict) -> tuple[dict[str, float], dict[str, bool]]:
+    """TP, FP, precision, recall and F1 of one run, and for each program
+    whether its verdict is right: bug found, or clean program left alone."""
+    tp = fp = vulnerable = 0
+    right = {}
+    for pid, (hit, false) in counts(records, tests, groups).items():
+        tp += hit
+        fp += false
+        if tests[pid]["vulnerable"]:
+            vulnerable += 1
+            right[pid] = hit > 0
+        else:
+            right[pid] = false == 0
+    p = precision(tp, fp) or 0.0
+    r = tp / vulnerable if vulnerable else 0.0
+    f1 = 2 * p * r / (p + r) if p + r else 0.0
+    return {"TP": tp, "FP": fp, "precision": p, "recall": r, "F1": f1}, right
+
+
+def unstable(rights: list[dict[str, bool]]) -> list[str]:
+    """Programs whose verdict is not the same in every run."""
+    out = []
+    for pid in rights[0]:
+        seen = set()
+        for right in rights:
+            seen.add(right[pid])
+        if len(seen) > 1:
+            out.append(pid)
+    return out
+
+
+def print_comparison(llm: dict[str, dict], harness: dict[str, dict], tests: dict[str, dict], groups: dict) -> None:
+    cluster = {}
+    for pid in tests:
+        cluster[pid] = tests[pid]["cwe"]
+    llm_counts = counts(llm, tests, groups)
+    harness_counts = counts(harness, tests, groups)
+    print("## Precision gap, harness minus model alone")
+    print("| CWEs | programs | gap | 95% interval |")
+    print("|---|---|---|---|")
+    for name, keep in (("sanitizer-observable", True), ("others", False), ("all", None)):
+        first = {}
+        second = {}
+        for pid in llm_counts:
+            if keep is None or castle.is_sanitizer_cwe(cluster[pid]) == keep:
+                first[pid] = llm_counts[pid]
+                second[pid] = harness_counts[pid]
+        result = bootstrap_precision_gap(first, second, cluster) if first else None
+        if result is None:
+            print(f"| {name} | {len(first)} | n/a | n/a |")
+        else:
+            print(f"| {name} | {len(first)} | {result[0]:+.2f} | {result[1]:+.2f} to {result[2]:+.2f} |")
+
+    print("\n## Vulnerable programs by the stage that loses the bug")
+    for where, ids in bug_losses(harness, tests, groups).items():
+        print(f"- {where}: {len(ids)} {' '.join(ids)}".rstrip())
+    print("\n## Rejected findings by cause")
+    for cause, number in rejections(harness).items():
+        print(f"- {cause}: {number}")
+
+    print("\n## Cost")
+    print("| agent | calls | prompt tok | compl tok | model s |")
+    print("|---|---|---|---|---|")
+    for records in (llm, harness):
+        for agent, total in cost(records).items():
+            print(f"| {agent} | {total['calls']} | {total['prompt']} | {total['completion']} "
+                  f"| {total['seconds']:.0f} |")
+    for name, records, found in (("model alone", llm, llm_counts), ("harness", harness, harness_counts)):
+        seconds = 0.0
+        tokens = 0
+        for record in records.values():
+            seconds += record["seconds"]
+        for total in cost(records).values():
+            tokens += total["prompt"] + total["completion"]
+        tp = 0
+        for hit, _ in found.values():
+            tp += hit
+        if tp:
+            print(f"\n{name}: {seconds / tp:.0f} s and {tokens / tp:.0f} tokens per true positive")
+
+
+def print_repeats(names: list[str], tests: dict[str, dict], groups: dict) -> None:
+    summaries = []
+    rights = []
+    programs = None
+    print("| run | TP | FP | precision | recall | F1 |")
+    print("|---|---|---|---|---|---|")
+    for name in names:
+        condition, label = name.split("/", 1)
+        records = load(condition, label, tests)
+        if programs is not None and set(records) != programs:
+            raise SystemExit(f"{name} does not cover the same programs as {names[0]}")
+        programs = set(records)
+        out, right = summary(records, tests, groups)
+        summaries.append(out)
+        rights.append(right)
+        print(f"| {name} | {out['TP']} | {out['FP']} | {out['precision']:.2f} | {out['recall']:.2f} "
+              f"| {out['F1']:.2f} |")
+    print()
+    for key in summaries[0]:
+        values = []
+        for out in summaries:
+            values.append(out[key])
+        deviation = statistics.stdev(values) if len(values) > 1 else 0.0
+        print(f"- {key}: mean {statistics.mean(values):.2f}, standard deviation {deviation:.2f}, "
+              f"range {min(values):.2f} to {max(values):.2f}")
+    changed = unstable(rights)
+    print(f"- verdict not the same in every run: {len(changed)} of {len(rights[0])} programs "
+          f"{' '.join(changed)}".rstrip())
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--llm")
+    parser.add_argument("--harness")
+    parser.add_argument("--repeats", nargs="+", metavar="CONDITION/LABEL")
+    parser.add_argument("--without", nargs="*", default=[], metavar="ID")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--pilot", action="store_true")
+    group.add_argument("--exclude-pilot", action="store_true")
+    args = parser.parse_args()
+    if not args.repeats and not (args.llm and args.harness):
+        parser.error("give --llm and --harness, or --repeats")
+    castle.require_pinned()
+    dataset = castle.load()
+    groups = castle.accepted_cwes(dataset)
+    pilot = set()
+    for test in run.select(dataset["tests"], pilot=True, ids=[]):
+        pilot.add(test["id"])
+    tests = {}
+    for test in dataset["tests"]:
+        if test["id"] in args.without:
+            continue
+        if (args.pilot and test["id"] not in pilot) or (args.exclude_pilot and test["id"] in pilot):
+            continue
+        tests[test["id"]] = test
+    if args.repeats:
+        print_repeats(args.repeats, tests, groups)
+        return 0
+    llm = load("llm", args.llm, tests)
+    harness = load("harness", args.harness, tests)
+    if set(llm) != set(harness):
+        raise SystemExit("the two runs do not cover the same programs")
+    print_comparison(llm, harness, tests, groups)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

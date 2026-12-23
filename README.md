@@ -69,6 +69,8 @@ python -m harness.run harness      --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.mutate --out runs/mutated --pilot
 CASTLE_DIR=runs/mutated python -m harness.run llm --label gemma4-e4b-mut --temperature 0 --pilot
 python -m harness.score [--exclude-pilot]
+python -m harness.stats --llm gemma4-e4b-t0 --harness gemma4-e4b-t0 [--pilot | --exclude-pilot]
+python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
@@ -78,6 +80,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 - `agents/`: the four prompts. A header gives each agent its tools and turn limit.
 - `harness/loop.py` runs one agent, `harness/pipeline.py` chains them, `harness/tools.py` holds the two verifier tools.
+- `harness/score.py` prints the tables, `harness/stats.py` the precision gap interval, the stage that loses each bug, the cost per bug found and the spread between runs.
 - `harness/castle.py`: the CASTLE answer parser and score, ported from CASTLE-Source.
 - `harness/mutate.py`: writes a semantics-preserving renamed and line-shifted copy of CASTLE for contamination checks.
 - `analyzers/`: the analyser image, with versions and flags in `analyzers/README.md`.
