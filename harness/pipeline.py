@@ -20,6 +20,7 @@ MAX_ROUNDS = 2  # verifier -> checker passes per bug (at most 1 retry)
 MAX_BUGS = 10   # cap triage candidates on one single-file program
 VERDICTS = ("confirmed", "not_triggered", "refuted")
 DECISIONS = ("accept", "reject", "retry")
+NO_ANSWER = "no valid answer"  # the recorded reason when an agent's answer cannot be read
 
 
 def numbered(code: str) -> str:
@@ -191,7 +192,7 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
             verdict = parse_json(run_agent("verifier", task, tools, trace, temperature=temperature))
             if not isinstance(verdict, dict) or verdict.get("verdict") not in VERDICTS:
                 stages["invalid_calls"] += 1
-                verdict = {"verdict": "invalid", "reason": "no valid answer"}
+                verdict = {"verdict": "invalid", "reason": NO_ANSWER}
             evidence, runs = format_runs(trace, start)
             if verdict["verdict"] in ("refuted", "invalid"):
                 last_verdict = None
@@ -214,7 +215,7 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
                     "verdict": verdict["verdict"], "evidence": evidence, "runs": runs,
                 })
                 break
-            reason = clean_reason(check.get("reason")) if isinstance(check, dict) else "no valid answer"
+            reason = clean_reason(check.get("reason")) if decision in DECISIONS else NO_ANSWER
             if decision != "retry" or round_no == MAX_ROUNDS or build_failed(trace, start):
                 # A bug still sent back after the last round, or whose build failed, is dropped.
                 stages["rejected"].append({

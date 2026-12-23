@@ -17,8 +17,9 @@ import random
 import statistics
 import sys
 
-from harness import castle, run
+from harness import castle, run, score
 from harness.analyze import RUNS
+from harness.pipeline import NO_ANSWER
 
 STAGES = ("triage", "verifier", "checker")
 RESAMPLES = 10_000
@@ -77,12 +78,24 @@ def judge(test: dict, findings: list[dict], groups: dict) -> dict:
 
 
 def load(condition: str, label: str, tests: dict[str, dict]) -> dict[str, dict]:
+    """Every record of these programs, from one run on the loaded dataset."""
+    name = f"runs/{condition}/{label}"
+    expected = run._dataset_label(castle.CASTLE_DIR)
     records = {}
+    stamps = set()
     for path in sorted((RUNS / condition / label).glob("*.json")):
-        if path.stem in tests:
-            records[path.stem] = json.loads(path.read_text(encoding="utf-8"))
-    if not records:
-        raise SystemExit(f"no record in runs/{condition}/{label}")
+        if path.stem not in tests:
+            continue
+        record = json.loads(path.read_text(encoding="utf-8"))
+        problem = score.record_problem(record, expected)
+        if problem:
+            raise SystemExit(f"{name}: {problem}")
+        stamps.add(json.dumps([record.get("provenance"), record.get("temperature")], sort_keys=True))
+        records[path.stem] = record
+    if len(records) != len(tests):
+        raise SystemExit(f"{name}: {len(records)} records for {len(tests)} programs")
+    if len(stamps) > 1:
+        raise SystemExit(f"{name}: records of different runs")
     return records
 
 
@@ -112,15 +125,18 @@ def bug_losses(records: dict[str, dict], tests: dict[str, dict], groups: dict) -
 
 def rejections(records: dict[str, dict]) -> dict[str, int]:
     """Rejected findings by cause. "invalid" is an answer the pipeline could
-    not read, which says nothing about the bug."""
-    out = {"triage": 0, "harness": 0, "verifier refuted": 0, "verifier invalid": 0,
+    not read, which says nothing about the bug. An unreadable triage answer
+    counts once, whatever the findings it held."""
+    out = {"triage": 0, "triage invalid": 0, "harness": 0, "verifier refuted": 0, "verifier invalid": 0,
            "checker": 0, "checker invalid": 0}
     for record in records.values():
+        if record["stages"].get("invalid") == "triage":
+            out["triage invalid"] += 1
         for item in record["stages"]["rejected"]:
             stage = item["stage"]
             if stage == "verifier":
-                stage = "verifier invalid" if item["reason"] == "no valid answer" else "verifier refuted"
-            elif stage == "checker" and item["reason"] == "no valid answer":
+                stage = "verifier invalid" if item["reason"] == NO_ANSWER else "verifier refuted"
+            elif stage == "checker" and item["reason"] == NO_ANSWER:
                 stage = "checker invalid"
             out[stage] += 1
     return out
@@ -178,8 +194,8 @@ def print_comparison(llm: dict[str, dict], harness: dict[str, dict], tests: dict
     llm_counts = counts(llm, tests, groups)
     harness_counts = counts(harness, tests, groups)
     print("## Precision gap, harness minus model alone")
-    print("| CWEs | programs | gap | 95% interval |")
-    print("|---|---|---|---|")
+    print("| CWEs | programs | gap | 95% interval | excludes 0 |")
+    print("|---|---|---|---|---|")
     for name, keep in (("sanitizer-observable", True), ("others", False), ("all", None)):
         first = {}
         second = {}
@@ -189,9 +205,10 @@ def print_comparison(llm: dict[str, dict], harness: dict[str, dict], tests: dict
                 second[pid] = harness_counts[pid]
         result = bootstrap_precision_gap(first, second, cluster) if first else None
         if result is None:
-            print(f"| {name} | {len(first)} | n/a | n/a |")
+            print(f"| {name} | {len(first)} | n/a | n/a | n/a |")
         else:
-            print(f"| {name} | {len(first)} | {result[0]:+.2f} | {result[1]:+.2f} to {result[2]:+.2f} |")
+            shown = "yes" if result[1] > 0 or result[2] < 0 else "no"
+            print(f"| {name} | {len(first)} | {result[0]:+.3f} | {result[1]:+.3f} to {result[2]:+.3f} | {shown} |")
 
     print("\n## Vulnerable programs by the stage that loses the bug")
     for where, ids in bug_losses(harness, tests, groups).items():
@@ -200,7 +217,7 @@ def print_comparison(llm: dict[str, dict], harness: dict[str, dict], tests: dict
     for cause, number in rejections(harness).items():
         print(f"- {cause}: {number}")
 
-    print("\n## Cost")
+    print("\n## Cost, without the analysers")
     print("| agent | calls | prompt tok | compl tok | model s |")
     print("|---|---|---|---|---|")
     for records in (llm, harness):
@@ -224,15 +241,11 @@ def print_comparison(llm: dict[str, dict], harness: dict[str, dict], tests: dict
 def print_repeats(names: list[str], tests: dict[str, dict], groups: dict) -> None:
     summaries = []
     rights = []
-    programs = None
     print("| run | TP | FP | precision | recall | F1 |")
     print("|---|---|---|---|---|---|")
     for name in names:
         condition, label = name.split("/", 1)
         records = load(condition, label, tests)
-        if programs is not None and set(records) != programs:
-            raise SystemExit(f"{name} does not cover the same programs as {names[0]}")
-        programs = set(records)
         out, right = summary(records, tests, groups)
         summaries.append(out)
         rights.append(right)
@@ -281,8 +294,6 @@ def main() -> int:
         return 0
     llm = load("llm", args.llm, tests)
     harness = load("harness", args.harness, tests)
-    if set(llm) != set(harness):
-        raise SystemExit("the two runs do not cover the same programs")
     print_comparison(llm, harness, tests, groups)
     return 0
 

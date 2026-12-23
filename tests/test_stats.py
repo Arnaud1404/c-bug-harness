@@ -66,8 +66,10 @@ def test_rejections_separate_refuted_from_unreadable_answers():
         {"stage": "checker", "reason": "wrong CWE"},
         {"stage": "checker", "reason": "wrong line"},
     ]
-    assert stats.rejections({"p": {"stages": {"rejected": rejected}}}) == {
-        "triage": 1, "harness": 1, "verifier refuted": 1, "verifier invalid": 1, "checker": 2, "checker invalid": 1}
+    records = {"p": {"stages": {"rejected": rejected}}, "q": {"stages": {"rejected": [], "invalid": "triage"}}}
+    assert stats.rejections(records) == {
+        "triage": 1, "triage invalid": 1, "harness": 1, "verifier refuted": 1, "verifier invalid": 1,
+        "checker": 2, "checker invalid": 1}
 
 
 def test_repeats_report_the_spread_and_the_programs_that_change(monkeypatch, tmp_path, capsys):
@@ -92,6 +94,13 @@ def test_repeats_report_the_spread_and_the_programs_that_change(monkeypatch, tmp
     assert "| llm/r2 | 1 | 1 | 0.50 | 0.50 | 0.50 |" in out
     assert "- F1: mean 0.75, standard deviation 0.35, range 0.50 to 1.00" in out
     assert "2 of 3 programs 125-2 125-7" in out
-    (tmp_path / "llm" / "r2" / "125-7.json").unlink()
-    with pytest.raises(SystemExit, match="same programs"):
+    last = tmp_path / "llm" / "r2" / "125-7.json"
+    for provenance, message in (({"castle_commit": "c7391c9"}, "another CASTLE commit"),
+                                ({"dataset_dir": "runs/mutated"}, "dataset_dir"),
+                                ({"git_commit": "b"}, "records of different runs")):
+        last.write_text(json.dumps({"findings": [], "provenance": provenance}), encoding="utf-8")
+        with pytest.raises(SystemExit, match=message):
+            stats.main()
+    last.unlink()
+    with pytest.raises(SystemExit, match="2 records for 3 programs"):
         stats.main()

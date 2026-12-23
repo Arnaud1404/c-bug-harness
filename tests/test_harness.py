@@ -510,6 +510,17 @@ def test_triage_bug_outside_the_program_or_repeated_is_rejected_before_the_verif
     assert rejected_lines == [("harness", 0), ("harness", 2), ("harness", 99), ("verifier", 2)]
 
 
+def test_an_unknown_checker_decision_is_recorded_as_no_valid_answer(monkeypatch, tmp_path):
+    answers = {"triage": '{"bugs": [{"line": 1, "cwe": 125, "reason": "oob"}], "rejected": []}',
+               "verifier": '{"verdict": "confirmed"}',
+               "checker": '{"decision": "maybe", "reason": "line 1 looks fine"}', "writer": "report"}
+    monkeypatch.setattr(pipeline, "run_agent", lambda name, *args, **kwargs: answers[name])
+    test = {"name": "CASTLE-125-1.c", "code": TEN_LINES, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}
+    stages = pipeline.run_program(test, [], tmp_path, [])
+    assert stages["invalid_calls"] == 1
+    assert stages["rejected"][0]["reason"] == pipeline.NO_ANSWER
+
+
 def test_writer_answer_is_written_to_report_md(monkeypatch, tmp_path):
     answers = {"triage": '{"bugs": [], "rejected": []}', "writer": "# t.c\n\nNo bug accepted."}
     monkeypatch.setattr(pipeline, "run_agent", lambda name, *a, **kw: answers[name])
