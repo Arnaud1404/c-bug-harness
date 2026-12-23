@@ -126,7 +126,59 @@ The paper is about searching for good agent topologies. Its worked example is cl
 > "Different agents in the same harness may use different LLM models." (Section 4.1)
 
 - Taken: the verifier with ASan and a retry loop.
-- Not built yet: the checker on a different model from the verifier, which is the LLM-council idea Fleury mentioned. `harness/loop.py` reads one server URL, so it needs a second URL per agent.
+- Not built yet: the checker on a different model from the verifier, as in an LLM council. Planned in `docs/role-separation-plan.md` as a replay on the recorded evidence, so that two models never share the GPU.
+
+## Separate roles or one agent: evidence for and against
+
+For these six papers, the abstract and the quoted sections were read, not the whole article. None of them tests this repository's roles on C programs.
+
+### For
+
+Huang, Chen, Mishra, Zheng, Yu, Song, Zhou, *Large Language Models Cannot Self-Correct Reasoning Yet*, ICLR 2024. [arXiv:2310.01798v2](https://arxiv.org/abs/2310.01798v2)
+
+> "our research indicates that LLMs struggle to self-correct their responses without external feedback, and at times, their performance even degrades after self-correction." (Abstract)
+
+- Supports the verifier: running the program is the external feedback. Tested on reasoning questions, not on code.
+
+Widyasari et al., *Let the Trial Begin: A Mock-Court Approach to Vulnerability Detection using LLM-Based Agents*, ICSE 2026. [arXiv:2505.10961v2](https://arxiv.org/abs/2505.10961v2)
+
+> "Removing the code author agent from VulTrial reduces P-C to 63 and increases P-V to 277." (Section 4.4, from 96 and 154. P-C counts the pairs of vulnerable and fixed code that are both classified correctly, P-V those both called vulnerable.)
+
+> "using VulTrial with GPT-3.5 outperforms GPT-4o's single-agent P-C by 28. This approach also reduces costs, requiring only $7.46 compared to GPT-4o's single-agent cost of $8.10 for the whole testing data." (Section 5)
+
+- Supports a separate checker that argues against the finding. The ablation uses a fine-tuned moderator and does not equalise the number of calls.
+
+Goel et al., *Great Models Think Alike and this Undermines AI Oversight*, 2025. [arXiv:2502.04313v2](https://arxiv.org/abs/2502.04313v2)
+
+> "LLM-as-a-judge scores favor models similar to the judge, generalizing recent self-preference results." (Abstract)
+
+- Supports a checker on another model, the idea behind an LLM council. The same abstract warns that "model mistakes are becoming more similar with increasing capabilities".
+
+### Against, at equal compute
+
+Tran, Kiela, *Single-Agent LLMs Outperform Multi-Agent Systems on Multi-Hop Reasoning Under Equal Thinking Token Budgets*, 2026. [arXiv:2604.02460v2](https://arxiv.org/abs/2604.02460v2)
+
+> "We find that SAS consistently match or outperform MAS on multi-hop reasoning tasks when reasoning tokens are held constant." (Abstract. SAS: single-agent systems, MAS: multi-agent systems)
+
+> "MAS is most helpful not simply when context is longer, but when it becomes harder for a single reasoning trajectory to distinguish relevant from misleading information." (Section 5.3)
+
+- The second quote is the hypothesis tested here: analyser output holds far more false warnings than real bugs.
+
+Huang et al., same article as above.
+
+> "for self-consistency with an equivalent number of responses, multi-agent debate significantly underperforms simple self-consistency using majority voting." (Section 4. With 9 responses: 83.0 against 88.2 on GSM8K)
+
+- Reason for the `vote` control.
+
+Dylan et al., *At Equal Inference Cost, Multi-Agent Structure Does Not Beat a Single Frozen Agent*, 2026. [arXiv:2609.04217v1](https://arxiv.org/abs/2609.04217v1)
+
+> "the full team achieves the highest mean but is not statistically better than the single agent: 0.769 versus 0.754, p = 0.80, despite using 1.8 times more evaluation calls." (Abstract)
+
+Fu et al., *Do More Agents Help? Evaluating Accuracy and Cost in LLM Multi-Agent Workflows*, 2026. [arXiv:2606.05670v2](https://arxiv.org/abs/2606.05670v2)
+
+> "EvoAgent reaches 79.70% mean pooled accuracy versus 76.65% for Core and exceeds Core in all three runs; the other five MAS trail by 1.71-8.76 percentage points." (Abstract)
+
+- Taken: the `solo` and `vote` controls and the budget match of `docs/role-separation-plan.md`. Not built yet.
 
 ## Found but not used for the build
 
