@@ -48,7 +48,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
 - **Analysers alone**: the 6 analysers with no model, as the reference.
 - **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score (which ignores low-severity findings, as the original does), time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every model run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget (null in the v2 pilot records, whose server ran the `scripts/serve.sh` default of 1024, and `harness/run.py` now reads it from the container label and refuses to start without it; the 25 v2 analyser records predate provenance stamping). The v2 and v3 pilot records the report cites are tracked under `runs/` with `runs/SHA256SUMS`.
 
-Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models (the report gives one dated run of Claude Sonnet 5.6 as a reference, outside the comparison).
+Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models (the report gives dated runs of Claude Sonnet 5.6 as a reference, outside the comparison).
 
 ## Safety
 
