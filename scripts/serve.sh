@@ -13,7 +13,7 @@ url="$(awk -v n="${1:?usage: serve.sh NAME}" '$1 == n { print $2 }' models.lock)
 file="$(basename "$url")"
 [ -f "$models/$file" ] || { echo "run scripts/fetch.sh first" >&2; exit 2; }
 # NAME-mtp in models.lock is the model's multi-token prediction head: it drafts
-# tokens that the model checks, so it changes the speed and not the sampling.
+# tokens, and the model keeps those it agrees with.
 draft=()
 mtp_url="$(awk -v n="$1-mtp" '$1 == n { print $2 }' models.lock)"
 if [ -n "$mtp_url" ]; then
@@ -45,7 +45,10 @@ for _ in $(seq 1 240); do
         # One line for the model, one for its MTP head.
         lines="$(docker logs llama 2>&1 | grep -o 'offloaded [0-9]*/[0-9]* layers' || true)"
         echo "$1 ready:" "${lines:-no offload line}"
-        if ! echo "$lines" | awk '{ split($2, n, "/"); if (n[1] != n[2] || n[2] == "") bad = 1 } END { exit bad }'; then
+        expected=1
+        [ "${#draft[@]}" -eq 0 ] || expected=2
+        if ! echo "$lines" | awk -v expected="$expected" '{ split($2, n, "/"); if (n[2] != "" && n[1] == n[2]) good++; else bad = 1 }
+                END { exit bad || good < expected }'; then
             echo "not every layer is on the GPU" >&2
             docker stop llama > /dev/null 2>&1 || true
             exit 1
