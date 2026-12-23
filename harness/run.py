@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from harness import castle, loop
-from harness.analyze import RUNS
+from harness.analyze import RUNS, load_findings
 from harness.pipeline import run_program, tool_findings
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -198,7 +198,7 @@ def main() -> int:
             continue
         found = []
         if args.condition != "llm":
-            found = json.loads((RUNS / "raw" / test["id"] / "findings.json").read_text(encoding="utf-8"))
+            found = load_findings(test)
         record: dict = {
             "id": test["id"], "model": model, "temperature": args.temperature,
             "provenance": provenance, "trace": [],

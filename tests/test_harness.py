@@ -841,15 +841,55 @@ def test_run_llm_works_without_raw_findings_and_queries_served_model(server, mon
     assert saved["findings"] == [{"line": 3, "cwe": 125, "severity": "high", "message": "oob"}]
 
 
+def write_raw(monkeypatch, tmp_path: Path, test: dict, findings: list[dict]) -> None:
+    """Analyser findings of one program, next to the source they come from."""
+    source = tmp_path / "castle" / "datasets" / "CASTLE-C250"
+    raw = tmp_path / "runs" / "raw" / test["id"]
+    source.mkdir(parents=True)
+    raw.mkdir(parents=True)
+    (source / test["name"]).write_text(test["code"], encoding="utf-8")
+    (raw / test["name"]).write_text(test["code"], encoding="utf-8")
+    (raw / "findings.json").write_text(json.dumps(findings), encoding="utf-8")
+    monkeypatch.setattr(castle, "CASTLE_DIR", tmp_path / "castle")
+    monkeypatch.setattr(analyze, "RUNS", tmp_path / "runs")
+
+
+def test_findings_of_another_program_version_are_refused_then_recomputed(monkeypatch, tmp_path):
+    test = {"id": "822-1", "name": "CASTLE-822-1.c", "code": "int main(void) { return 0; }\n",
+            "compile": "gcc CASTLE-822-1.c -o CASTLE-822-1"}
+    write_raw(monkeypatch, tmp_path, test, [{"tool": "esbmc", "line": 1}])
+    assert analyze.load_findings(test) == [{"tool": "esbmc", "line": 1}]
+    source = tmp_path / "castle" / "datasets" / "CASTLE-C250" / test["name"]
+    source.write_text("\nint main(void) { return 0; }\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="harness.analyze --only 822-1"):
+        analyze.load_findings(test)
+    stale = tmp_path / "runs" / "raw" / "822-1" / "out" / "esbmc.log"
+    stale.parent.mkdir()
+    stale.write_text("old report", encoding="utf-8")
+    ran = []
+
+    def fake_docker_run(out, argv):
+        ran.append(stale.exists())
+        (out / "out").mkdir()
+        return 0
+
+    monkeypatch.setattr(castle, "load", lambda: {"tests": [test]})
+    monkeypatch.setattr(docker, "run", fake_docker_run)
+    monkeypatch.setattr(sys, "argv", ["analyze"])
+    assert analyze.main() == 0
+    assert ran == [False]
+    assert analyze.load_findings(test) == []
+    assert analyze.main() == 0
+    assert ran == [False]  # current findings are not computed twice
+
+
 def test_run_harness_empty_label_uses_tools_for_workdir(server, monkeypatch, tmp_path):
     dataset = {
         "prompt": "Find bugs.",
         "tests": [{"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True,
                    "code": "int main(void) { return 0; }", "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}],
     }
-    raw_dir = tmp_path / "runs" / "raw" / "125-1"
-    raw_dir.mkdir(parents=True)
-    (raw_dir / "findings.json").write_text("[]", encoding="utf-8")
+    write_raw(monkeypatch, tmp_path, dataset["tests"][0], [])
     workdirs = []
 
     def fake_run_program(test, found, workdir, trace, write_report=True, temperature=None):
@@ -1068,12 +1108,10 @@ def test_run_llm_warnings_anonymizes_findings_and_stamps_provenance(server, monk
         "tests": [{"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True,
                    "code": code, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}],
     }
-    raw_dir = tmp_path / "runs" / "raw" / "125-1"
-    raw_dir.mkdir(parents=True)
-    (raw_dir / "findings.json").write_text(json.dumps([
+    write_raw(monkeypatch, tmp_path, dataset["tests"][0], [
         {"tool": "esbmc", "line": 3, "cwe": 125, "severity": "", "message": "oob in CASTLE-125-1.c"},
         {"tool": "cppcheck", "line": 1, "cwe": 0, "severity": "style", "message": "ignored style"},
-    ]), encoding="utf-8")
+    ])
     server.replies = [reply('```json\n[{"severity": "high", "line": 3, "cwe": 125, "message": "oob",'
                             ' "line_content": "return a[2];"}]\n```')]
     monkeypatch.setattr(castle, "load", lambda: dataset)
