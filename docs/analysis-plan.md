@@ -51,3 +51,13 @@ Precision of the harness (checker stage) minus precision of the model alone, on 
 - Claude Sonnet 5.6 ran once on the 225 programs with the prompt of the model alone, from 21:37 to 21:42, and its results were read, by CWE included. Reason: to give a point of comparison outside the study.
 - No Gemma run on these programs had started. The runs, the primary result and the frozen agents above do not change, and Sonnet enters none of the comparisons.
 - `harness/run.py` now pauses between programs while the GPU is hot. The pause is recorded apart from the program's time and changes no request to the model.
+
+## Addition of 23 December 2026: Sonnet as a warning filter
+
+Written before the run. On the pilot, the harness did not help Claude Sonnet 5.6 (F1 0.58 to 0.59 over 3 passes, against 0.56 to 0.61 alone), because triage added bugs that no analyser reported. Without them, the F1 was 0.79 to 0.81, a rule found after seeing those results. This run tests it on other programs.
+
+- Run: `agents/triage.md` unchanged, one Sonnet call per program, one pass on the 225 programs, effort medium. No verifier, no checker.
+- Rule: a bug counts when its `tools` list is not empty in the answer. Nothing else is filtered.
+- Main comparison: F1 against the Sonnet pass of 23 December on the same programs, alone and with the CASTLE prompt. Interval: 95% bootstrap over the 25 CWEs, 10,000 draws, seed 0.
+- Next to it: precision, recall, the same triage without the rule, and the analysers alone. This reads the analyser scores on these programs before any Gemma run there, and changes nothing in the Gemma runs or their primary result.
+- An unreadable answer counts as no finding. A failed call runs again.
