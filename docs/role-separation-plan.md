@@ -6,7 +6,7 @@ Written on 24 December 2026, before the code of the new conditions. The publishe
 
 No condition isolates the roles today. `llm` and `llm-warnings` are single calls without tools. `harness` adds tools, turns, tokens and roles at once: on the pilot, 6 times the prompt tokens of `llm-warnings` and 3 times its completion tokens.
 
-Hypothesis: separate roles help a small model that has to sort many false warnings with little context. At equal compute, the literature more often finds no gain, so a null result is a likely outcome and will be reported.
+Hypothesis: separate roles help a small model that has to sort many false warnings with little context. No paper read supports this directly. The closest experiment (Tran and Kiela, distractor sentences added to an intact context) keeps the single agent ahead. A null or negative result is therefore a likely outcome and will be reported.
 
 ## Conditions
 
@@ -18,9 +18,10 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 | B | `llm-warnings`: one call with the analyser warnings | the warnings | 0.5 h |
 | C | `harness`: the current loop, unchanged | | 1.8 h |
 | D | `solo`: one agent, one conversation, with the warnings, tools and rules of C | C against D: the separate roles | about 2 h |
-| E | `vote`: B three times at default sampling, majority per line | C against E: roles or just more compute | 1.5 h |
+| E | `vote`: B three times at default sampling, majority per line | C against E: the whole harness or compute alone | 1.5 h |
 | F | C with Qwen4 35B-A3B as checker | F against C: another reviewer | about 0.7 h |
 
+- Only C against D targets the roles. E has no tools and runs at default sampling, while C runs at temperature 0.
 - Three passes of B produce about as many completion tokens as C. The turn limit of D is set on the pilot to reach the same amount. Prompt tokens are not matched: E reads about half as many as C. They are reported with the number of calls.
 - F replays the last checker decision of each bug on the evidence recorded in C, so the two models never share the 8 GB of the GPU. Only `accept` keeps a bug. The result with `retry` counted as `accept` is reported too.
 

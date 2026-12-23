@@ -154,7 +154,9 @@ Goel et al., *Great Models Think Alike and this Undermines AI Oversight*, 2025. 
 
 - Supports a checker on another model, the idea behind an LLM council. The same abstract warns that "model mistakes are becoming more similar with increasing capabilities".
 
-### Against, at equal compute
+### Against
+
+These results cover mathematics, multi-hop questions and general agent tasks, not bug detection.
 
 Tran, Kiela, *Single-Agent LLMs Outperform Multi-Agent Systems on Multi-Hop Reasoning Under Equal Thinking Token Budgets*, 2026. [arXiv:2604.02460v2](https://arxiv.org/abs/2604.02460v2)
 
@@ -162,7 +164,7 @@ Tran, Kiela, *Single-Agent LLMs Outperform Multi-Agent Systems on Multi-Hop Reas
 
 > "MAS is most helpful not simply when context is longer, but when it becomes harder for a single reasoning trajectory to distinguish relevant from misleading information." (Section 5.3)
 
-- The second quote is the hypothesis tested here: analyser output holds far more false warnings than real bugs.
+- The advantage appears when much of the context is masked or replaced. When distractor sentences are only added, "SAS remains ahead throughout" (Section 5.3). False analyser warnings added to intact code are closer to that second case, so the paper does not predict a gain here.
 
 Huang et al., same article as above.
 
@@ -172,11 +174,15 @@ Huang et al., same article as above.
 
 Dylan et al., *At Equal Inference Cost, Multi-Agent Structure Does Not Beat a Single Frozen Agent*, 2026. [arXiv:2609.04217v1](https://arxiv.org/abs/2609.04217v1)
 
-> "the full team achieves the highest mean but is not statistically better than the single agent: 0.769 versus 0.754, p = 0.80, despite using 1.8 times more evaluation calls." (Abstract)
+> "the full team achieves the highest mean but is not statistically better than the single agent: 0.769 versus 0.754, p = 0.80, despite using 1.8 times more evaluation calls." (Abstract. The number of calls is matched while the agents are optimised, not at evaluation)
 
 Fu et al., *Do More Agents Help? Evaluating Accuracy and Cost in LLM Multi-Agent Workflows*, 2026. [arXiv:2606.05670v2](https://arxiv.org/abs/2606.05670v2)
 
 > "EvoAgent reaches 79.70% mean pooled accuracy versus 76.65% for Core and exceeds Core in all three runs; the other five MAS trail by 1.71-8.76 percentage points." (Abstract)
+
+- Budgets are not matched: "workflows induce different call counts and realized token use" (Section 7).
+
+From all six:
 
 - Taken: the `solo` and `vote` controls and the budget match of `docs/role-separation-plan.md`. Not built yet.
 
