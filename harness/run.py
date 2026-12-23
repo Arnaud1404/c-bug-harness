@@ -5,7 +5,9 @@
   python -m harness.run llm-warnings --label qwen3.5-9b [--temperature 0] [--pilot]
   python -m harness.run harness      --label qwen3.5-9b [--temperature 0] [--pilot] [--no-report]
 
-A program already written is skipped, so a stopped run resumes.
+A program already written is skipped, so a stopped run resumes. A program
+hit by a server error or a Docker failure is not written: the same command
+runs it again.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from harness import castle, loop
+from harness import castle, docker, loop
 from harness.analyze import RUNS, load_findings
 from harness.pipeline import run_program, tool_findings
 
@@ -192,6 +194,15 @@ def union(findings: list[dict]) -> list[dict]:
     return list(by_line.values())
 
 
+def server_failure(trace: list[dict]) -> str:
+    """The first HTTP 5xx of a trace. A 4xx, such as a prompt over the context
+    size, would come back on every run and stays a result."""
+    for call in trace:
+        if call.get("error", "").startswith("HTTP 5"):
+            return call["error"]
+    return ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("condition", choices=["analyzers", "llm", "llm-warnings", "harness"])
@@ -209,6 +220,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     model = served_model() if args.condition != "analyzers" else None
     provenance = build_provenance(dataset, args.condition)
+    failed = 0
 
     for test in tests:
         out = out_dir / f"{test['id']}.json"
@@ -245,13 +257,23 @@ def main() -> int:
             record["answer"] = (message.get("content") or "") if message else ""
             record["findings"] = castle.parse_llm_report(test["code"], record["answer"])
         else:
-            stages = run_program(test, found, RUNS / "work" / label / test["id"],
-                                 record["trace"], write_report=not args.no_report, temperature=args.temperature)
+            try:
+                stages = run_program(test, found, RUNS / "work" / label / test["id"],
+                                     record["trace"], write_report=not args.no_report, temperature=args.temperature)
+            except docker.DockerError as exc:
+                print(f"{test['id']}: not written, {exc}", file=sys.stderr, flush=True)
+                failed += 1
+                continue
             record["stages"] = stages
             record["findings"] = []
             for bug in stages["checker"]:
                 record["findings"].append({"line": bug["line"], "cwe": bug["cwe"], "severity": "",
                                            "message": bug.get("reason", "")})
+        error = server_failure(record["trace"])
+        if error:
+            print(f"{test['id']}: not written, {error}", file=sys.stderr, flush=True)
+            failed += 1
+            continue
         record["seconds"] = round(time.monotonic() - start, 2)
         out.write_text(json.dumps(record, indent=1), encoding="utf-8")
         tokens = 0
@@ -259,7 +281,7 @@ def main() -> int:
             tokens += r["prompt_tokens"] + r["completion_tokens"]
         print(f"{test['id']}: {len(record['findings'])} findings, {tokens} tokens, {record['seconds']} s",
               flush=True)
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

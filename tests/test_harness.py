@@ -883,6 +883,44 @@ def test_findings_of_another_program_version_are_refused_then_recomputed(monkeyp
     assert ran == [False]  # current findings are not computed twice
 
 
+def test_a_server_or_docker_failure_writes_no_record(server, monkeypatch, tmp_path):
+    test = {"id": "125-7", "name": "CASTLE-125-7.c", "cwe": 125, "vulnerable": False,
+            "code": "int main(void) { return 0; }", "compile": "gcc CASTLE-125-7.c -o CASTLE-125-7"}
+    write_raw(monkeypatch, tmp_path, test, [])
+    monkeypatch.setattr(castle, "load", lambda: {"prompt": "Find bugs.", "tests": [test]})
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(sys, "argv", ["run", "llm", "--label", "demo"])
+    saved = tmp_path / "runs" / "llm" / "demo" / "125-7.json"
+    server.replies = [{"_status": 500, "error": "slot crashed"}]
+    assert run.main() == 1
+    assert not saved.exists()
+    server.replies = [{"_status": 400, "error": "context length exceeded"}]
+    assert run.main() == 0
+    assert saved.exists()
+
+    def no_docker(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 125, "", "docker: Error response from daemon: no such image")
+
+    monkeypatch.setattr(docker.subprocess, "run", no_docker)
+    with pytest.raises(docker.DockerError, match="no such image"):
+        docker.capture(tmp_path, ["true"], timeout=1)
+
+    def fail(*args, **kwargs):
+        raise docker.DockerError("docker: gone")
+
+    monkeypatch.setattr(run, "run_program", fail)
+    monkeypatch.setattr(run, "build_provenance", lambda dataset, condition: {})
+    monkeypatch.setattr(sys, "argv", ["run", "harness", "--label", "demo"])
+    assert run.main() == 1
+    assert not (tmp_path / "runs" / "harness" / "demo" / "125-7.json").exists()
+
+
+def test_a_program_that_exits_125_is_not_a_docker_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(docker.subprocess, "run",
+                        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 125, "", "usage: program FILE"))
+    assert docker.capture(tmp_path, ["./program"], timeout=1) == (125, "usage: program FILE")
+
+
 def test_run_harness_empty_label_uses_tools_for_workdir(server, monkeypatch, tmp_path):
     dataset = {
         "prompt": "Find bugs.",
