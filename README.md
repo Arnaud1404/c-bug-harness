@@ -74,7 +74,7 @@ python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
-`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.
+`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. Between programs, a model run waits while the GPU is hot (above 78 °C, until it is below 65 °C, 5 minutes at most), and records that wait apart from the program's time. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.
 
 ## Where to look
 
@@ -87,7 +87,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/` (78 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (80 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
 - Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`) and the planned Qwen4 35B-A3B comparison.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`.

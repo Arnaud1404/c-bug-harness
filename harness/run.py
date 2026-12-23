@@ -7,7 +7,8 @@
 
 A program already written is skipped, so a stopped run resumes. A program
 hit by a server error or a Docker failure is not written: the same command
-runs it again.
+runs it again. Between programs, a hot GPU gets a pause that no recorded time
+includes.
 """
 
 from __future__ import annotations
@@ -28,6 +29,11 @@ from harness.analyze import RUNS, load_findings, tool_seconds
 from harness.pipeline import run_program, tool_findings
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# A laptop GPU under load for long slows down near 87 C, and the whole machine with it.
+PAUSE_ABOVE = 78   # degrees Celsius
+RESUME_BELOW = 65
+MAX_PAUSE = 300    # seconds, so a warm room or a stuck sensor cannot hang the run
 
 
 def select(tests: list[dict], pilot: bool, ids: list[str]) -> list[dict]:
@@ -180,6 +186,33 @@ def build_provenance(dataset: dict, condition: str) -> dict:
     return prov
 
 
+def gpu_celsius() -> int | None:
+    """The temperature of the hottest GPU, or None without nvidia-smi."""
+    try:
+        done = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    hottest = None
+    for line in done.stdout.splitlines():
+        value = _int_or_none(line.strip())
+        if value is not None and (hottest is None or value > hottest):
+            hottest = value
+    return hottest
+
+
+def cool_down() -> float:
+    """Waits for a hot GPU to cool, and returns the seconds spent."""
+    celsius = gpu_celsius()
+    if celsius is None or celsius <= PAUSE_ABOVE:
+        return 0.0
+    start = time.monotonic()
+    while celsius is not None and celsius >= RESUME_BELOW and time.monotonic() - start < MAX_PAUSE:
+        time.sleep(5)
+        celsius = gpu_celsius()
+    return round(time.monotonic() - start, 1)
+
+
 def union(findings: list[dict]) -> list[dict]:
     """One finding per line across all analysers, so seven runs agreeing on a
     line count once, as CASTLE's tool combinations do. Prefers a finding with
@@ -233,6 +266,8 @@ def main() -> int:
             "id": test["id"], "model": model, "temperature": args.temperature,
             "provenance": provenance, "trace": [],
         }
+        if args.condition != "analyzers":
+            record["cooling_seconds"] = cool_down()
         start = time.monotonic()
         if args.condition == "analyzers":
             record["findings"] = union(found)

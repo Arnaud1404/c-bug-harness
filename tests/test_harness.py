@@ -279,6 +279,12 @@ def reply(content: str = "", calls: list | None = None, finish_reason: str = "st
             "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 
 
+@pytest.fixture(autouse=True)
+def no_gpu(monkeypatch):
+    """No test waits for the GPU of the machine it runs on."""
+    monkeypatch.setattr(run, "gpu_celsius", lambda: None)
+
+
 @pytest.fixture
 def server(monkeypatch):
     httpd = HTTPServer(("127.0.0.1", 0), Scripted)
@@ -945,6 +951,46 @@ def test_a_server_or_docker_failure_writes_no_record(server, monkeypatch, tmp_pa
     monkeypatch.setattr(sys, "argv", ["run", "harness", "--label", "demo"])
     assert run.main() == 1
     assert not (tmp_path / "runs" / "harness" / "demo" / "125-7.json").exists()
+
+
+def fake_gpu(monkeypatch, readings):
+    """gpu_celsius gives these readings, and time only moves when run sleeps."""
+    clock = [0.0]
+    monkeypatch.setattr(run, "gpu_celsius", lambda: readings.pop(0) if len(readings) > 1 else readings[0])
+    monkeypatch.setattr(run.time, "monotonic", lambda: clock[0])
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(run.time, "sleep", sleep)
+
+
+def test_cool_down_waits_for_a_hot_gpu_only(monkeypatch):
+    fake_gpu(monkeypatch, [run.PAUSE_ABOVE])
+    assert run.cool_down() == 0.0
+    fake_gpu(monkeypatch, [None])
+    assert run.cool_down() == 0.0
+    fake_gpu(monkeypatch, [84, 75, run.RESUME_BELOW, run.RESUME_BELOW - 1])
+    assert run.cool_down() == 15.0
+    fake_gpu(monkeypatch, [84])  # a stuck sensor
+    assert run.cool_down() == run.MAX_PAUSE
+    fake_gpu(monkeypatch, [84, None])  # nvidia-smi fails during the pause
+    assert run.cool_down() == 5.0
+
+
+def test_the_pause_is_recorded_apart_from_the_program_time(server, monkeypatch, tmp_path):
+    test = {"id": "125-7", "name": "CASTLE-125-7.c", "cwe": 125, "vulnerable": False,
+            "code": "int main(void) { return 0; }", "compile": "gcc CASTLE-125-7.c -o CASTLE-125-7"}
+    monkeypatch.setattr(castle, "load", lambda: {"prompt": "Find bugs.", "tests": [test]})
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(run, "build_provenance", lambda dataset, condition: {})
+    monkeypatch.setattr(sys, "argv", ["run", "llm", "--label", "demo"])
+    fake_gpu(monkeypatch, [84, 60])
+    server.replies = [reply("```json\n[]\n```")]
+    assert run.main() == 0
+    record = json.loads((tmp_path / "runs" / "llm" / "demo" / "125-7.json").read_text(encoding="utf-8"))
+    assert record["cooling_seconds"] == 5.0
+    assert record["seconds"] == 0.0
 
 
 def test_a_program_that_exits_125_is_not_a_docker_failure(monkeypatch, tmp_path):
