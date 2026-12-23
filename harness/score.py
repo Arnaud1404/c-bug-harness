@@ -120,6 +120,36 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
     return line, results
 
 
+def stage_records(records: list[dict], stage: str) -> list[dict]:
+    """Time and tokens spent up to the end of a stage. Only the verifier runs
+    containers, so the time outside model calls is its own. Its count includes
+    the attempts the checker asked for."""
+    agents = {"triage": ("triage",), "verifier": ("triage", "verifier")}[stage]
+    out = []
+    for record in records:
+        calls = []
+        model_seconds = 0.0
+        stage_seconds = 0.0
+        for call in record.get("trace", []):
+            model_seconds += call.get("seconds", 0.0)
+            if call.get("agent") in agents:
+                calls.append(call)
+                stage_seconds += call.get("seconds", 0.0)
+        if stage == "verifier":
+            stage_seconds += record.get("seconds", 0.0) - model_seconds
+        out.append({"trace": calls, "seconds": stage_seconds})
+    return out
+
+
+def tool_records(records: list[dict], tool: str) -> list[dict]:
+    """The time of one analyser. Pulse and Starvation share one Infer run."""
+    name = "infer" if tool.startswith("infer") else tool
+    out = []
+    for record in records:
+        out.append({"trace": [], "seconds": record.get("tool_seconds", {}).get(name, 0.0)})
+    return out
+
+
 def record_problem(record: dict, expected_dataset: str) -> str:
     """Why a record cannot be scored against the loaded dataset, or ""."""
     prov = record.get("provenance") or {}
@@ -224,7 +254,7 @@ def print_section(
                 tests,
                 findings,
                 groups,
-                records if view in ("", " checker") else [],
+                records if view in ("", " checker") else stage_records(records, view.strip()),
             )
             print(line)
             if view in ("", " checker"):
@@ -242,7 +272,7 @@ def print_section(
                         if f["tool"] == tool:
                             mine.append(f)
                     findings.append(mine)
-                print(row(f"analyser/{tool}", tests, findings, groups, [])[0])
+                print(row(f"analyser/{tool}", tests, findings, groups, tool_records(records, tool))[0])
             if show_liveness:
                 dead_total = 0
                 dead_vuln = 0

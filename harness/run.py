@@ -24,7 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from harness import castle, docker, loop
-from harness.analyze import RUNS, load_findings
+from harness.analyze import RUNS, load_findings, tool_seconds
 from harness.pipeline import run_program, tool_findings
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -237,6 +237,7 @@ def main() -> int:
         if args.condition == "analyzers":
             record["findings"] = union(found)
             record["per_tool"] = found
+            record["tool_seconds"] = tool_seconds(test)
         elif args.condition == "llm":
             # CASTLE's own LLM run: its prompt as system message, the code fenced.
             message = loop.call_model("llm", 1, [{"role": "system", "content": dataset["prompt"]},
@@ -275,6 +276,9 @@ def main() -> int:
             failed += 1
             continue
         record["seconds"] = round(time.monotonic() - start, 2)
+        if args.condition == "analyzers":
+            # The tools ran earlier, in harness.analyze.
+            record["seconds"] = round(sum(record["tool_seconds"].values()), 2)
         out.write_text(json.dumps(record, indent=1), encoding="utf-8")
         tokens = 0
         for r in record["trace"]:

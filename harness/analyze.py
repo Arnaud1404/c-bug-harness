@@ -36,6 +36,18 @@ def load_findings(test: dict) -> list[dict]:
     return json.loads((RUNS / "raw" / test["id"] / "findings.json").read_text(encoding="utf-8"))
 
 
+def tool_seconds(test: dict) -> dict[str, float]:
+    """Duration of each run of analyzers/run.sh on this program, empty when it
+    ran before the script timed its tools."""
+    path = RUNS / "raw" / test["id"] / "out" / "milliseconds"
+    out = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            name, value = line.split()
+            out[name] = int(value) / 1000
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", nargs="*", default=[])

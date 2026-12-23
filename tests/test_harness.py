@@ -579,6 +579,24 @@ def test_score_row_includes_precision_ci_fpr_invalid_and_split_tokens():
     assert "| n/a | 9 |" in no_clean_line
 
 
+def test_time_is_split_by_stage_and_by_analyser():
+    records = [{"seconds": 30.0, "tool_seconds": {"esbmc": 10.5, "infer": 2.0}, "trace": [
+        {"agent": "triage", "seconds": 10.0, "prompt_tokens": 100, "completion_tokens": 1},
+        {"agent": "verifier", "seconds": 8.0, "prompt_tokens": 200, "completion_tokens": 2},
+        {"agent": "checker", "seconds": 7.0, "prompt_tokens": 400, "completion_tokens": 4},
+    ]}]
+    tests = [{"vulnerable": False, "lines": [], "cwe": 125}]
+    ends = {}
+    for stage in ("triage", "verifier"):
+        line, _ = score.row(stage, tests, [[]], {0: set()}, score.stage_records(records, stage))
+        ends[stage] = line.split("|")[-4:-1]
+    assert ends["triage"] == [" 100 ", " 1 ", " 10 "]
+    assert ends["verifier"] == [" 300 ", " 3 ", " 23 "]  # 10 + 8, and 5 s in containers
+    assert score.tool_records(records, "esbmc")[0]["seconds"] == 10.5
+    assert score.tool_records(records, "infer-pulse")[0]["seconds"] == 2.0
+    assert score.tool_records([{}], "esbmc")[0]["seconds"] == 0.0
+
+
 def test_strict_recall_needs_the_line_and_a_related_cwe():
     groups = {125: {125, 787}, 0: set()}
     tests = [{"vulnerable": True, "lines": [7], "cwe": 125}] * 3
@@ -806,12 +824,15 @@ def test_analyze_runs_path_and_exit_code_contract(monkeypatch, tmp_path):
 
     def fake_docker_run(out, argv):
         (out / "out").mkdir(exist_ok=True)
+        (out / "out" / "milliseconds").write_text("cppcheck 120\nesbmc 10034\n", encoding="utf-8")
         return codes.pop(0)
 
     monkeypatch.setattr(docker, "run", fake_docker_run)
     assert analyze.main() == 1
     assert (tmp_path / "runs" / "raw" / "a" / "findings.json").is_file()
     assert (tmp_path / "runs" / "raw" / "b" / "findings.json").is_file()
+    assert analyze.tool_seconds(tests[1]) == {"cppcheck": 0.12, "esbmc": 10.034}
+    assert analyze.tool_seconds(tests[2]) == {}
     assert not (tmp_path / "runs" / "raw" / "c" / "findings.json").exists()
 
 

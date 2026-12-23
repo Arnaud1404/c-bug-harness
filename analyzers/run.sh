@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # the sh -c bodies are single-quoted on purpose
 # Runs every static analyser of the image on one C file and keeps each raw
-# report under OUTDIR/<tool>.*, with the tool's exit code in OUTDIR/status.
+# report under OUTDIR/<tool>.*, with the tool's exit code in OUTDIR/status and
+# its duration in OUTDIR/milliseconds.
 # Flags follow the CASTLE wrappers (CASTLE-Source, wrappers/*/run.py) where
 # CASTLE ran the tool; analyzers/README.md lists each choice and its source.
 # Parsing and scoring happen later, so nothing here judges a finding.
@@ -28,6 +29,7 @@ limit="${ANALYZER_TIMEOUT:-120}"
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf "$work"' EXIT
 : > "$out/status" || exit 1
+: > "$out/milliseconds" || exit 1
 printf '%s\n' "$compile" > "$out/compile" || exit 1
 failed=0
 
@@ -51,7 +53,10 @@ run() {
         record "$name" 127
         return
     fi
+    # EPOCHREALTIME without its decimal separator is a count of microseconds.
+    local start="${EPOCHREALTIME/[.,]/}"
     (cd "$dir" && timeout -k 2 "$limit" "$@") > "$out/$name.log" 2>&1 || code=$?
+    printf '%s %s\n' "$name" "$(((${EPOCHREALTIME/[.,]/} - start) / 1000))" >> "$out/milliseconds"
     record "$name" "$code"
 }
 
