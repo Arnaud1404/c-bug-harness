@@ -611,6 +611,7 @@ def main() -> int:
     parser.add_argument("--ids", nargs="*", default=[])
     parser.add_argument("--strip-comments", action="store_true")
     args = parser.parse_args()
+    castle.require_pinned()
     dataset = castle.load()
     tests = select(dataset["tests"], args.pilot, args.ids)
     mutated = mutate_dataset(dataset, tests, args.out, strip_comments=args.strip_comments)

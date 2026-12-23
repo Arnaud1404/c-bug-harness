@@ -22,6 +22,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", nargs="*", default=[])
     args = parser.parse_args()
+    castle.require_pinned()
     dataset = castle.load()
     source = castle.CASTLE_DIR / "datasets" / "CASTLE-C250"
     failed = 0

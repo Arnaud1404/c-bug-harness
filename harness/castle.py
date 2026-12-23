@@ -12,9 +12,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 CASTLE_DIR = Path(os.environ.get("CASTLE_DIR", Path(__file__).resolve().parent.parent / "data" / "castle"))
+# CASTLE v1.3, the commit scripts/fetch.sh checks out.
+PINNED_COMMIT = "0f1105172d7b7d1daec336f1803f3a2aec7bac5b"
 
 SCORING = {"tp": 5, "tn": 2, "fp": -1, "fn": 0}
 TOPLIST_BONUS = 5
@@ -34,6 +37,19 @@ SANITIZER_CWES: frozenset[int] = frozenset({125, 134, 190, 369, 415, 416, 476, 6
 
 def is_sanitizer_cwe(cwe: int) -> bool:
     return cwe in SANITIZER_CWES
+
+
+def require_pinned() -> None:
+    """Stops when the dataset clone is on another commit: versions change some
+    programs under the same IDs. A copy without .git (harness.mutate) passes."""
+    if not (CASTLE_DIR / ".git").exists():
+        return
+    done = subprocess.run(["git", "-C", str(CASTLE_DIR), "rev-parse", "HEAD"],
+                          capture_output=True, text=True, check=False, timeout=10)
+    head = done.stdout.strip()
+    if head != PINNED_COMMIT:
+        raise SystemExit(f"{CASTLE_DIR} is at {head or 'an unknown commit'}, not {PINNED_COMMIT}: "
+                         "run scripts/fetch.sh")
 
 
 def load() -> dict:

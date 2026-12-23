@@ -807,6 +807,21 @@ def test_analyze_runs_path_and_exit_code_contract(monkeypatch, tmp_path):
     assert not (tmp_path / "runs" / "raw" / "c" / "findings.json").exists()
 
 
+def test_a_dataset_off_the_pinned_commit_is_refused(monkeypatch, tmp_path):
+    fetch = (run.ROOT / "scripts" / "fetch.sh").read_text(encoding="utf-8")
+    assert f"castle_commit={castle.PINNED_COMMIT}\n" in fetch
+    monkeypatch.setattr(castle, "CASTLE_DIR", tmp_path)
+    castle.require_pinned()  # a mutated copy holds no .git
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "test: another version"], check=True)
+    with pytest.raises(SystemExit, match="scripts/fetch.sh"):
+        castle.require_pinned()
+    head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(castle, "PINNED_COMMIT", head)
+    castle.require_pinned()
+
+
 def test_run_llm_works_without_raw_findings_and_queries_served_model(server, monkeypatch, tmp_path):
     code = "int main(void) {\n    int a[2];\n    return a[2];\n}"
     dataset = {

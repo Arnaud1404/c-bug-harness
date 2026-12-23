@@ -183,6 +183,7 @@ def main() -> int:
     parser.add_argument("--no-report", action="store_true")
     parser.add_argument("--temperature", type=float, default=None)
     args = parser.parse_args()
+    castle.require_pinned()
     dataset = castle.load()
     tests = select(dataset["tests"], args.pilot, args.ids)
     label = args.label or "tools"
