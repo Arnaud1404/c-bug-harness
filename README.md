@@ -37,7 +37,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
 ## What is measured
 
 - **Test set**: CASTLE, a public benchmark of 250 small C programs. 150 have a known bug on a known line, and 100 have no bug.
-- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (official weights), is planned on 25 held-out programs paired with Gemma (full 250 only if speed is close to Gemma's ~5.7 h).
+- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (official weights), is planned on 25 held-out programs paired with Gemma (full 250 only if speed is close to Gemma's ~3.3 h).
 - **Model alone**: the model reads the code with CASTLE's own prompt and lists the bugs it sees.
 - **Model plus warnings (`llm-warnings`)**: single-call control giving the model the same CASTLE prompt plus anonymized, severity-filtered static analyser findings, without the agent loop or sandbox.
 - **Model plus harness**: the analysers run first, then four agents work in turn.
@@ -87,9 +87,9 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/` (77 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
-- Pilot run completed on 25 programs (1 per CWE): analysers (run before provenance stamping, so their records carry none), then on `protocol-v2-freeze` (`e93b013`) Gemma 4 E4B `llm`, `llm-warnings`, `harness` v2 (0 invalid calls), and comment-preserving mutated `llm`. Qwen3.5 9B was dropped after a first calibration (v1).
-- Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`), default-temperature variance check, and the planned Qwen4 35B-A3B comparison.
+- Tested: `tests/` (78 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
+- Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`) and the planned Qwen4 35B-A3B comparison.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for the tested model at this quantisation.
