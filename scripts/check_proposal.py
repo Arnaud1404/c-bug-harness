@@ -24,7 +24,7 @@ FACTS = [
     ("2~Go de mémoire, swap compris", "harness/docker.py", '"--memory", "2g", "--memory-swap", "2g"'),
     ("après 90 secondes", "harness/tools.py", "timeout -k 2 90 "),
     ("256 processus", "harness/docker.py", '"--pids-limit", "256"'),
-    ("build b12767", "scripts/serve.sh", "server-cuda-b12767"),
+    ("b13642", "scripts/serve.sh", "server-cuda-b13642"),
     ("1024 tokens", "scripts/serve.sh", "REASONING_BUDGET:-1024"),
     ("Q4\\_0", "models.lock", "gemma-4-E4B-it-Q4_0.gguf"),
     ("\\texttt{0f11051}", "scripts/fetch.sh", "0f11051"),

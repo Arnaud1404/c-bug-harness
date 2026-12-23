@@ -62,7 +62,7 @@ make docker-analyzers             # builds the analyser image, runs analyzers/te
 scripts/fetch.sh                  # CASTLE + model files
 python -m harness.analyze         # analysers on all 250 programs -> runs/raw/
 python -m harness.run analyzers
-scripts/serve.sh gemma4-e4b
+scripts/serve.sh gemma4-e4b        # PORT=8091 to change the port, then HARNESS_URL=http://127.0.0.1:8091
 python -m harness.run llm          --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.run llm-warnings --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.run harness      --label gemma4-e4b-t0 --temperature 0 --pilot
