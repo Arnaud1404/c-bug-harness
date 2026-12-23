@@ -40,8 +40,9 @@ def is_sanitizer_cwe(cwe: int) -> bool:
 
 
 def require_pinned() -> None:
-    """Stops when the dataset clone is on another commit: versions change some
-    programs under the same IDs. A copy without .git (harness.mutate) passes."""
+    """Stops when the dataset clone is on another commit or was edited: versions
+    change some programs under the same IDs. A copy without .git
+    (harness.mutate) passes."""
     if not (CASTLE_DIR / ".git").exists():
         return
     done = subprocess.run(["git", "-C", str(CASTLE_DIR), "rev-parse", "HEAD"],
@@ -50,6 +51,10 @@ def require_pinned() -> None:
     if head != PINNED_COMMIT:
         raise SystemExit(f"{CASTLE_DIR} is at {head or 'an unknown commit'}, not {PINNED_COMMIT}: "
                          "run scripts/fetch.sh")
+    changed = subprocess.run(["git", "-C", str(CASTLE_DIR), "status", "--porcelain", "--untracked-files=no"],
+                             capture_output=True, text=True, check=False, timeout=30)
+    if changed.returncode or changed.stdout:
+        raise SystemExit(f"{CASTLE_DIR} has modified files: restore them with git")
 
 
 def load() -> dict:

@@ -120,6 +120,17 @@ def row(name: str, tests: list[dict], findings: list[list[dict]], groups: dict, 
     return line, results
 
 
+def record_problem(record: dict, expected_dataset: str) -> str:
+    """Why a record cannot be scored against the loaded dataset, or ""."""
+    prov = record.get("provenance") or {}
+    # Runs older than provenance stamping were all on the original CASTLE.
+    if (prov.get("dataset_dir") or LEGACY_DATASET) != expected_dataset:
+        return f"dataset_dir != {expected_dataset}"
+    if prov.get("castle_commit") and prov["castle_commit"] != castle.PINNED_COMMIT:
+        return "another CASTLE commit"
+    return ""
+
+
 def _load_runs(
     by_id: dict[str, dict],
     expected_dataset: str = LEGACY_DATASET,
@@ -138,13 +149,10 @@ def _load_runs(
             stamps: set[str] = set()
             for path in sorted(label_dir.glob("*.json")):
                 rec = json.loads(path.read_text(encoding="utf-8"))
-                prov = rec.get("provenance")
-                rec_ds = prov.get("dataset_dir") if isinstance(prov, dict) else None
-                # Runs older than provenance stamping were all on the original CASTLE.
-                if (rec_ds or LEGACY_DATASET) != expected_dataset:
-                    skip_reason = f"dataset_dir != {expected_dataset}"
+                skip_reason = record_problem(rec, expected_dataset)
+                if skip_reason:
                     break
-                stamps.add(json.dumps(prov, sort_keys=True))
+                stamps.add(json.dumps(rec.get("provenance"), sort_keys=True))
                 if len(stamps) > 1:
                     skip_reason = "records carry different provenance"
                     break
@@ -287,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exclude-pilot", action="store_true",
                         help="Exclude the 25 --pilot programs to score only the 225 held-out programs.")
     args = parser.parse_args([] if argv is None and __name__ != "__main__" else argv)
+    castle.require_pinned()
     dataset = castle.load()
     groups = castle.accepted_cwes(dataset)
     by_id = {}

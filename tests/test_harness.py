@@ -784,13 +784,10 @@ def test_run_sh_exit_codes_and_timeout_kill():
 def test_analyze_runs_path_and_exit_code_contract(monkeypatch, tmp_path):
     expected_runs = Path(analyze.__file__).resolve().parent.parent / "runs"
     assert expected_runs == analyze.RUNS
-    src_dir = tmp_path / "castle" / "datasets" / "CASTLE-C250"
-    src_dir.mkdir(parents=True)
     tests = []
     for name in ("a.c", "b.c", "c.c"):
-        (src_dir / name).write_text("int main(void) { return 0; }\n", encoding="utf-8")
-        tests.append({"id": name[:-2], "name": name, "compile": f"gcc {name} -o {name[:-2]}"})
-    monkeypatch.setattr(castle, "CASTLE_DIR", tmp_path / "castle")
+        tests.append({"id": name[:-2], "name": name, "code": "int main(void) { return 0; }\n",
+                      "compile": f"gcc {name} -o {name[:-2]}"})
     monkeypatch.setattr(castle, "load", lambda: {"tests": tests})
     monkeypatch.setattr(analyze, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(sys, "argv", ["analyze"])
@@ -820,6 +817,10 @@ def test_a_dataset_off_the_pinned_commit_is_refused(monkeypatch, tmp_path):
     head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     monkeypatch.setattr(castle, "PINNED_COMMIT", head)
     castle.require_pinned()
+    (tmp_path / "program.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    subprocess.run([*git, "add", "program.c"], check=True, capture_output=True)
+    with pytest.raises(SystemExit, match="modified files"):
+        castle.require_pinned()
 
 
 def test_run_llm_works_without_raw_findings_and_queries_served_model(server, monkeypatch, tmp_path):
@@ -843,14 +844,10 @@ def test_run_llm_works_without_raw_findings_and_queries_served_model(server, mon
 
 def write_raw(monkeypatch, tmp_path: Path, test: dict, findings: list[dict]) -> None:
     """Analyser findings of one program, next to the source they come from."""
-    source = tmp_path / "castle" / "datasets" / "CASTLE-C250"
     raw = tmp_path / "runs" / "raw" / test["id"]
-    source.mkdir(parents=True)
     raw.mkdir(parents=True)
-    (source / test["name"]).write_text(test["code"], encoding="utf-8")
     (raw / test["name"]).write_text(test["code"], encoding="utf-8")
     (raw / "findings.json").write_text(json.dumps(findings), encoding="utf-8")
-    monkeypatch.setattr(castle, "CASTLE_DIR", tmp_path / "castle")
     monkeypatch.setattr(analyze, "RUNS", tmp_path / "runs")
 
 
@@ -859,28 +856,30 @@ def test_findings_of_another_program_version_are_refused_then_recomputed(monkeyp
             "compile": "gcc CASTLE-822-1.c -o CASTLE-822-1"}
     write_raw(monkeypatch, tmp_path, test, [{"tool": "esbmc", "line": 1}])
     assert analyze.load_findings(test) == [{"tool": "esbmc", "line": 1}]
-    source = tmp_path / "castle" / "datasets" / "CASTLE-C250" / test["name"]
-    source.write_text("\nint main(void) { return 0; }\n", encoding="utf-8")
+    test["code"] = "\nint main(void) { return 0; }\n"
     with pytest.raises(SystemExit, match="harness.analyze --only 822-1"):
         analyze.load_findings(test)
-    stale = tmp_path / "runs" / "raw" / "822-1" / "out" / "esbmc.log"
-    stale.parent.mkdir()
-    stale.write_text("old report", encoding="utf-8")
-    ran = []
+    raw = tmp_path / "runs" / "raw" / "822-1"
+    (raw / "out").mkdir()
+    (raw / "out" / "esbmc.log").write_text("old report", encoding="utf-8")
+    codes = [1, 0]
+    seen = []
 
     def fake_docker_run(out, argv):
-        ran.append(stale.exists())
+        seen.append(sorted(path.name for path in out.iterdir()))
         (out / "out").mkdir()
-        return 0
+        return codes.pop(0)
 
     monkeypatch.setattr(castle, "load", lambda: {"tests": [test]})
     monkeypatch.setattr(docker, "run", fake_docker_run)
     monkeypatch.setattr(sys, "argv", ["analyze"])
+    assert analyze.main() == 1
+    assert json.loads((raw / "findings.json").read_text(encoding="utf-8")) != []  # a failed run removes nothing
     assert analyze.main() == 0
-    assert ran == [False]
+    assert seen == [["CASTLE-822-1.c"]] * 2  # the old report is out of reach
     assert analyze.load_findings(test) == []
     assert analyze.main() == 0
-    assert ran == [False]  # current findings are not computed twice
+    assert codes == []  # current findings are not computed twice
 
 
 def test_a_server_or_docker_failure_writes_no_record(server, monkeypatch, tmp_path):
@@ -901,9 +900,10 @@ def test_a_server_or_docker_failure_writes_no_record(server, monkeypatch, tmp_pa
     def no_docker(argv, **kwargs):
         return subprocess.CompletedProcess(argv, 125, "", "docker: Error response from daemon: no such image")
 
-    monkeypatch.setattr(docker.subprocess, "run", no_docker)
-    with pytest.raises(docker.DockerError, match="no such image"):
-        docker.capture(tmp_path, ["true"], timeout=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(docker.subprocess, "run", no_docker)
+        with pytest.raises(docker.DockerError, match="no such image"):
+            docker.capture(tmp_path, ["true"], timeout=1)
 
     def fail(*args, **kwargs):
         raise docker.DockerError("docker: gone")
@@ -1268,6 +1268,8 @@ def test_score_skips_unstamped_runs_off_the_original_dataset_and_mixed_provenanc
     write("mixed", "125-1", {"dataset_dir": "runs/mutated", "git_commit": "a"})
     write("mixed", "125-2", {"dataset_dir": "runs/mutated", "git_commit": "b"})
     write("mutated", "125-1", {"dataset_dir": "runs/mutated", "git_commit": "a"})
+    (runs_dir / "llm" / "older").mkdir()
+    write("older", "125-1", {"dataset_dir": "runs/mutated", "castle_commit": "c7391c9"})
     monkeypatch.setattr(castle, "load", lambda: dataset)
     monkeypatch.setattr(castle, "CASTLE_DIR", run.ROOT / "runs" / "mutated")
     monkeypatch.setattr(score, "RUNS", runs_dir)
@@ -1276,6 +1278,7 @@ def test_score_skips_unstamped_runs_off_the_original_dataset_and_mixed_provenanc
     assert "| llm/mutated |" in captured.out
     assert "| llm/legacy |" not in captured.out
     assert "skipping llm/legacy (dataset_dir != runs/mutated)" in captured.err
+    assert "skipping llm/older (another CASTLE commit)" in captured.err
     assert "| llm/mixed |" not in captured.out
     assert "skipping llm/mixed (records carry different provenance)" in captured.err
 
