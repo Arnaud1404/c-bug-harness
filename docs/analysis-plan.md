@@ -45,3 +45,9 @@ Precision of the harness (checker stage) minus precision of the model alone, on 
 ## Decided after the results
 
 - Three passes of both conditions at the default sampling, if the interval includes 0 and the observed gap is at least 0.10. They would be pooled together, without the pass above, and reported apart from the primary result.
+
+## Change of 23 December 2026: cloud model reference
+
+- Claude Sonnet 5.6 ran once on the 225 programs with the prompt of the model alone, from 21:37 to 21:42, and its results were read, by CWE included. Reason: to give a point of comparison outside the study.
+- No Gemma run on these programs had started. The runs, the primary result and the frozen agents above do not change, and Sonnet enters none of the comparisons.
+- `harness/run.py` now pauses between programs while the GPU is hot. The pause is recorded apart from the program's time and changes no request to the model.
