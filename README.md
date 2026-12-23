@@ -87,7 +87,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/test_harness.py` (66 tests) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, and mutation without GPU. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (77 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot run completed on 25 programs (1 per CWE): analysers (run before provenance stamping, so their records carry none), then on `protocol-v2-freeze` (`e93b013`) Gemma 4 E4B `llm`, `llm-warnings`, `harness` v2 (0 invalid calls), and comment-preserving mutated `llm`. Qwen3.5 9B was dropped after a first calibration (v1).
 - Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`), default-temperature variance check, and the planned Qwen4 35B-A3B comparison.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`.

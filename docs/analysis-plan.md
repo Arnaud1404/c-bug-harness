@@ -1,13 +1,13 @@
 # Analysis plan for the 225 held-out programs
 
-Written on 23 December 2026, before any model run on these programs. The analysers had already run on them. A later change goes in a dated section at the end, with its reason.
+Written on 23 December 2026, before any model run on these programs. The analysers ran on them the same day, and their findings were not read. A later change goes in a dated section at the end, with its reason.
 
 ## Runs
 
-- Model: Gemma 4 E4B `Q4_0`, served by `scripts/serve.sh` at the tag `protocol-v3-freeze`, temperature 0, reasoning budget 1024.
+- Model: Gemma 4 E4B `Q4_0`, served by `scripts/serve.sh` at the tag `protocol-v3-freeze` (set after the pilot is rerun on that server), temperature 0, reasoning budget 1024.
 - Conditions: `llm`, `llm-warnings` and `harness`, one pass each, on the 225 programs outside the pilot.
 - Agents, prompts and turn limits are those of `protocol-v2-freeze`. No change to them after the first held-out record.
-- An answer the pipeline cannot read stays in the results as an empty answer. A program runs again only when the server or Docker failed, and the report says how many did.
+- An answer the pipeline cannot read stays in the results as an empty answer. A program runs again only when the server or Docker failed: `harness.run` writes no record then.
 
 ## Primary result
 
@@ -19,20 +19,21 @@ Precision of the harness (checker stage) minus precision of the model alone, on 
 
 ## What the size of the test allows
 
-`scripts/simulate_power.py` estimates how often the interval would exclude 0:
+`scripts/simulate_power.py` estimates how often the interval would exclude 0, in three cases: programs fail independently, the programs of a CWE fail together, or the harness and the model alone also fail on different CWEs.
 
-| True gap | 1 pass | 3 passes |
-|---|---|---|
-| 0.00 (false alarm) | 9% | 8 to 10% |
-| 0.05 | 18 to 21% | 31 to 34% |
-| 0.10 | 36% | 71 to 73% |
-| 0.15 | 61 to 62% | 94 to 98% |
-| 0.20 | 80 to 88% | 100% |
-| 0.25 | 94 to 98% | 100% |
+| True gap | 1 pass: independent | same in a CWE | own per condition | 3 passes: independent | same in a CWE | own per condition |
+|---|---|---|---|---|---|---|
+| 0.00 (false alarm) | 10% | 11% | 12% | 9% | 11% | 10% |
+| 0.10 | 39% | 36% | 22% | 77% | 75% | 25% |
+| 0.15 | 66% | 60% | 35% | 96% | 96% | 45% |
+| 0.20 | 86% | 83% | 60% | 100% | 99% | 64% |
+| 0.25 | 96% | 92% | 72% | 100% | 100% | 87% |
 
-- One pass is enough for a gap of 0.20. The pilot showed 0.38 on 12 programs, with an interval of 0.00 to 0.67.
-- With 12 CWEs the interval is too narrow: it excludes 0 in about 9% of the simulations without any gap, instead of 5%.
-- The simulation assumes a recall of 0.75 and a precision of 0.65 for the model alone. The run-to-run share comes from three passes of Gemma alone on 14 vulnerable programs.
+- One pass shows a gap of 0.20 in 60 to 86% of the simulations. A gap of 0.10 will probably stay open.
+- More passes help little in the third case, because the 12 CWEs are then the limit. The pilot is too small to tell which case holds.
+- With 12 CWEs the interval is too narrow: it excludes 0 in 10 to 12% of the simulations without any gap, instead of 5%. The report repeats this next to the result.
+- Assumed: a recall of 0.75 for both conditions, a precision of 0.65 for the model alone. The run-to-run share is a rough estimate from 14 programs.
+- The pilot showed a gap of 0.38 on 12 programs, with an interval of 0.00 to 0.67, on the former server.
 
 ## Secondary results, without a claim of significance
 
@@ -43,4 +44,4 @@ Precision of the harness (checker stage) minus precision of the model alone, on 
 
 ## Decided after the results
 
-- Two more passes at the default sampling, if the interval includes 0 and the observed gap is at least 0.10. They would be reported apart from the primary result.
+- Three passes of both conditions at the default sampling, if the interval includes 0 and the observed gap is at least 0.10. They would be pooled together, without the pass above, and reported apart from the primary result.
