@@ -1149,6 +1149,17 @@ def test_model_run_refuses_to_start_without_a_known_budget(server, monkeypatch):
     assert "reasoning_budget" not in run.build_provenance({"prompt": "p"}, "analyzers")
 
 
+def test_provenance_records_the_server_build_and_its_sampling(server):
+    server.props = {"build_info": "b13642-5c9cd370b", "default_generation_settings": {
+        "n_ctx": 16384,
+        "params": {"reasoning_budget": 1024, "temperature": 1.0, "top_k": 64, "top_p": 0.949999988079071, "min_p": 0}}}
+    prov = run.build_provenance({"prompt": "p"}, "llm")
+    assert prov["server"] == {"build": "b13642-5c9cd370b",
+                              "default_sampling": {"temperature": 1.0, "top_k": 64, "top_p": 0.95, "min_p": 0}}
+    server.props = {}
+    assert run.server_settings()["build"] is None
+
+
 def test_score_line_exact_and_dataset_mismatch_and_exclude_pilot(monkeypatch, tmp_path, capsys):
     dataset = {
         "cwes": {"125": {"children": [], "parents": []}},

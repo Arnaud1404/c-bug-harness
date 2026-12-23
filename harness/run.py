@@ -100,22 +100,39 @@ def _int_or_none(value: object) -> int | None:
         return None
 
 
-def _props_budget() -> int | None:
+def _server_props() -> tuple[dict, dict]:
+    """llama-server's /props and its default sampling parameters, which sit
+    in default_generation_settings or in its "params", depending on the build."""
     try:
         props_url = loop.URL.replace("/v1/chat/completions", "/props")
         with urllib.request.urlopen(props_url, timeout=5) as response:
             props = json.load(response)
     except (OSError, urllib.error.URLError, ValueError):
-        return None
+        return {}, {}
     if not isinstance(props, dict):
-        return None
+        return {}, {}
     settings = props.get("default_generation_settings")
     if not isinstance(settings, dict):
-        return None
-    for scope in (settings, settings.get("params")):
-        if isinstance(scope, dict) and "reasoning_budget" in scope:
-            return _int_or_none(scope["reasoning_budget"])
-    return None
+        return props, {}
+    params = settings.get("params")
+    if isinstance(params, dict):
+        return props, {**settings, **params}
+    return props, settings
+
+
+def _props_budget() -> int | None:
+    return _int_or_none(_server_props()[1].get("reasoning_budget"))
+
+
+def server_settings() -> dict:
+    """What /props says of the server: its build, and the sampling a run
+    without --temperature gets."""
+    props, params = _server_props()
+    sampling = {}
+    for key in ("temperature", "top_k", "top_p", "min_p"):
+        value = params.get(key)
+        sampling[key] = round(value, 4) if isinstance(value, float) else value
+    return {"build": props.get("build_info"), "default_sampling": sampling}
 
 
 def _container_label_budget() -> int | None:
@@ -157,6 +174,7 @@ def build_provenance(dataset: dict, condition: str) -> dict:
             raise SystemExit("reasoning budget unknown: start the server with scripts/serve.sh "
                              "or set REASONING_BUDGET to the value it was started with")
         prov["reasoning_budget"] = budget
+        prov["server"] = server_settings()
     return prov
 
 
