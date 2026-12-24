@@ -1,6 +1,6 @@
 # Plan: does separating the roles help?
 
-Written on 24 December 2026, before the code of the new conditions, then completed the same day with their exact rules. No model has run them yet. The published evidence is in `docs/related-work.md`, "Separate roles or one agent".
+Written on 24 December 2026, before the code of the new conditions, then completed the same day with their exact rules, and with their pilot before the freeze. The published evidence is in `docs/related-work.md`, "Separate roles or one agent".
 
 ## What is missing
 
@@ -31,16 +31,16 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 - G is computed from the records of C, on the CWEs that sanitizers can observe. The other CWEs have no report to read. It stops at the first pass, because the second one exists only when the checker asks for it.
 - F changes the model and its size together, so a gain would not show that diversity is the cause.
 - Only C against D targets the roles. E has no tools and runs at default sampling, while C runs at temperature 0.
-- Three passes of B produce about as many completion tokens as C. The turn limit of D is set on the pilot to come close to it, but it is a ceiling: D may answer earlier. Its real tokens are reported, and the comparison is not called matched if they differ. Prompt tokens are not matched: E reads about half as many as C. They are reported with the number of calls.
+- Three passes of B produce about as many completion tokens as C. D writes about two thirds as many, because it answers after 4 turns at most on the pilot, far from its limit of 12. The comparison with D is therefore not matched. Prompt tokens are not matched: E reads about half as many as C. They are reported with the number of calls.
 - F replays the last checker decision of each bug on the evidence recorded in C, so the two models never share the 8 GB of the GPU. Only `accept` keeps a bug. The result with `retry` counted as `accept` is reported too.
 
 ## Steps
 
 1. Done: `solo`, `vote`, `checker-replay` and `sanitizer-rule` in `harness/run.py`, tested against the scripted server. The stock Qwen4 files are pinned in `models.lock`.
-2. Check that the chat template of Gemma renders the reasoning sent back to D. Run D, E and F on the 25 pilot programs, and fix the turn limit of D.
-3. Read the pilot false positives by hand, to see how many are real weaknesses that CASTLE does not label.
-4. Amend `docs/analysis-plan.md`, with a date, before any Gemma run on the 225 programs: C against D on F1 and precision, all CWEs, bootstrap by CWE. The primary result already fixed there does not change. Tag `protocol-v4-freeze`.
-5. Run the 225 programs, in several sessions.
+2. Done: D, E and F on the 25 pilot programs, and the false positives read by hand. Results in `docs/analysis-plan.md`, change of 24 December.
+3. Done in the same change, before any Gemma run on the 225 programs: the comparisons, their order and the tag `protocol-v4-freeze`. The primary result already fixed there does not change.
+4. Run the 225 programs.
+5. Read the held-out false positives by hand, on a sample.
 6. Write the results and the conclusion of the report.
 
 ## Limits known in advance

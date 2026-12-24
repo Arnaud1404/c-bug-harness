@@ -61,3 +61,25 @@ Written before the run. On the pilot, the harness did not help Claude Sonnet 5.6
 - Main comparison: F1 against the Sonnet pass of 23 December on the same programs, alone and with the CASTLE prompt. Interval: 95% bootstrap over the 25 CWEs, 10,000 draws, seed 0.
 - Next to it: precision, recall, the same triage without the rule, and the analysers alone. This reads the analyser scores on these programs before any Gemma run there, and changes nothing in the Gemma runs or their primary result.
 - An unreadable answer counts as no finding. A failed call runs again.
+
+## Change of 24 December 2026: controls for the separate roles
+
+Written after the pilot of the controls (`docs/role-separation-plan.md`) and before any Gemma run on the 225 programs. The primary result does not change.
+
+- Runs, at the tag `protocol-v4-freeze`, one pass each unless stated: A `llm`, B `llm-warnings`, C `harness`, D `solo`, E `vote` over three sampled passes of B, F `checker-replay` with Qwen4 35B-A3B on the records of C, G `sanitizer-rule` on the records of C. A, B, C, D and F run at temperature 0. The prompts of A, B and C are still those of `protocol-v2-freeze`. C runs without the final report, as on the pilot.
+- Main secondary result: C against D, on F1 and precision, all 25 CWEs, 95% bootstrap over the CWEs, 10,000 draws, seed 0 (`harness.stats --compare`). An interval that includes 0 leaves the question open.
+- Next to it, without a claim of significance: C against E (the harness or compute alone), F and G against C (the checker), and B, D and E against A. Each comes with its calls and tokens.
+- D was revised twice on the pilot, then frozen. Its limit stays at 12 turns, and no program took more than 4.
+
+| Pilot pass of D | Change | TP | FP | F1 |
+|---|---|---|---|---|
+| 1 | | 11 | 14 | 0.55 |
+| 2 | asked to run the program before it answers | 13 | 17 | 0.58 |
+| 3 | the code keeps only the bugs it marks `accept` | 11 | 10 | 0.61 |
+
+- Pilot results of the others, on the same 25 programs: C 9 TP, 1 FP, F1 0.72. E 10 TP, 1 FP, 0.77. F 9 TP, 1 FP, 0.72. G 5 TP, 0 FP, 0.50.
+- Tokens are not matched: on the pilot, D wrote 1,951 completion tokens per program, C 3,095 and E 3,045.
+- Order, for one night on a laptop: A, C, D, the three passes of E, B, then F. Generation stops at 11:00. E, B and F start only if they should end before that, from the time A took and, for F, from the pilot. A condition without its 225 records is reported as not run, and its partial records are not scored.
+- Nothing is scored before generation ends.
+- The fans stay in silent mode, which lowers the GPU clock: the seconds are not compared with earlier runs.
+- By hand, 3 of the 9 pilot false positives of A, B and C point at a real defect that CASTLE does not label: uninitialised bytes printed in 798-1, a leak when `realloc` fails in 770-7, a logic error in 617-1. The scores keep them as false positives.
