@@ -88,7 +88,7 @@ Written after the pilot of the controls (`docs/role-separation-plan.md`) and bef
 
 Written after the results.
 
-- E (`vote`) is not run. Its three passes were estimated from the time of A, measured before the GPU clock was capped for noise. At the real pace, 17.5 s per program, they would have ended after 11:00. The first pass was stopped after a few programs, before any scoring, and its records are neither scored nor published.
+- E (`vote`) is not run that night (it ran later, see the last section). Its three passes were estimated from the time of A, measured before the GPU clock was capped for noise. At the real pace, 17.5 s per program, they would have ended after 11:00. The first pass was stopped after a few programs, before any scoring, and its records are neither scored nor published.
 - F (`checker-replay`) ran after the other conditions were scored, from 09:26 to 10:11. Its time had been overestimated, so it was first skipped. Its model, prompt and settings were those of the freeze, and its 225 records were written before 11:00.
 - The three extra passes planned for an open primary result are not needed: the interval excludes 0.
 - Added after the results, and presented as such: the gaps between stages, the primary gap without each CWE in turn, and F against the harness stopped after the verifier. `scripts/heldout_details.py` prints them.
@@ -112,3 +112,17 @@ Written before its first record, and after the results of all the other conditio
 - The comparisons are those already planned: C against E, and E against A, without a claim of significance. The primary result does not change.
 - The result is reported whatever it is. An incomplete pass is reported as not run.
 - The GPU clock is no longer capped, so seconds are not compared with the other conditions.
+
+Result, written after the run (12:18 to 14:07, commit `36e1196`, 225 records per pass, nothing scored before the end):
+
+| E on the 225 programs | TP | FP | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| all CWEs | 74 | 45 | 0.62 | 0.55 | 0.58 |
+| sanitizer-observable | 44 | 9 | 0.83 | 0.68 | 0.75 |
+
+| Gap | CWEs | Precision | F1 |
+|---|---|---|---|
+| C minus E | all | +0.14 (+0.04 to +0.25) | -0.03 (-0.14 to +0.08) |
+| C minus E | sanitizer-observable | +0.03 (-0.06 to +0.13) | 0.00 (-0.12 to +0.13) |
+| E minus A | all | +0.10 (-0.02 to +0.22) | +0.02 (-0.07 to +0.11) |
+| E minus A | sanitizer-observable | +0.31 (+0.16 to +0.45) | +0.16 (+0.04 to +0.28) |
