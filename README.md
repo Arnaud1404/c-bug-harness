@@ -37,7 +37,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
 ## What is measured
 
 - **Test set**: CASTLE, a public benchmark of 250 small C programs. 150 have a known bug on a known line, and 100 have no bug.
-- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (official weights), is planned on 25 held-out programs paired with Gemma (full 250 only if speed is close to Gemma's ~3.3 h).
+- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (`UD-IQ4_XS`), only replays the decisions of the checker, and has not run yet.
 - **Model alone**: the model reads the code with CASTLE's own prompt and lists the bugs it sees.
 - **Model plus warnings (`llm-warnings`)**: single-call control giving the model the same CASTLE prompt plus anonymized, severity-filtered static analyser findings, without the agent loop or sandbox.
 - **Model plus harness**: the analysers run first, then four agents work in turn.
@@ -45,6 +45,11 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   2. The verifier compiles the program with AddressSanitizer and UndefinedBehaviorSanitizer and runs it with inputs it picks, to show the bug happening.
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
+- **Controls for the separate roles** (coded, not run yet, rules in `docs/role-separation-plan.md`):
+  - `solo`: one agent with the findings, tools and rules of the harness, in one conversation.
+  - `vote`: the lines that most passes of a single-call condition report.
+  - `checker-replay`: the last checker decision of each bug, asked again to another model on the recorded evidence.
+  - `sanitizer-rule`: a fixed rule on the first verifier runs instead of the checker, without a model.
 - **Analysers alone**: the 6 analysers with no model, as the reference.
 - **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score (which ignores low-severity findings, as the original does), time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every model run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget (null in the v2 pilot records, whose server ran the `scripts/serve.sh` default of 1024, and `harness/run.py` now reads it from the container label and refuses to start without it; the 25 v2 analyser records predate provenance stamping). The v2 and v3 pilot records the report cites are tracked under `runs/` with `runs/SHA256SUMS`.
 
@@ -59,18 +64,24 @@ The model never runs anything itself. `harness/loop.py` runs every tool in a con
 ```bash
 make test lint                    # runs without GPU, Docker or dataset
 make docker-analyzers             # builds the analyser image, runs analyzers/test.sh
-scripts/fetch.sh                  # CASTLE + model files
+scripts/fetch.sh                  # CASTLE + Gemma, or the files of models.lock given by name
 python -m harness.analyze         # analysers on all 250 programs -> runs/raw/
 python -m harness.run analyzers
 scripts/serve.sh gemma4-e4b        # PORT=8091 to change the port, then HARNESS_URL=http://127.0.0.1:8091
 python -m harness.run llm          --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.run llm-warnings --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.run harness      --label gemma4-e4b-t0 --temperature 0 --pilot
+python -m harness.run solo         --label gemma4-e4b-t0 --temperature 0 --pilot
+python -m harness.run vote --label gemma4-e4b --from llm-warnings/LABEL-r1 llm-warnings/LABEL-r2 llm-warnings/LABEL-r3 --pilot
+python -m harness.run sanitizer-rule --label gemma4-e4b-t0 --from harness/gemma4-e4b-t0 --pilot
+LLAMA_SERVER=/path/to/llama-server scripts/serve-qwen4.sh   # instead of serve.sh, in another terminal
+REASONING_BUDGET=1024 python -m harness.run checker-replay --label qwen4-t0 --from harness/gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.mutate --out runs/mutated --pilot
 CASTLE_DIR=runs/mutated python -m harness.run llm --label gemma4-e4b-mut --temperature 0 --pilot
 python -m harness.score [--exclude-pilot]
 python -m harness.stats --llm gemma4-e4b-t0 --harness gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
+python -m harness.stats --compare solo/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
@@ -78,18 +89,19 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Where to look
 
-- `agents/`: the four prompts. A header gives each agent its tools and turn limit.
+- `agents/`: the four prompts of the harness, and `solo.md` for the control. A header gives each agent its tools and turn limit.
 - `harness/loop.py` runs one agent, `harness/pipeline.py` chains them, `harness/tools.py` holds the two verifier tools.
-- `harness/score.py` prints the tables, `harness/stats.py` the precision gap interval, the stage that loses each bug, the cost per bug found and the spread between runs.
+- `harness/controls.py`: the conditions computed from the records of other runs.
+- `harness/score.py` prints the tables, `harness/stats.py` the precision gap interval, the stage that loses each bug, the cost per bug found, the spread between runs and the gaps between two runs.
 - `harness/castle.py`: the CASTLE answer parser and score, ported from CASTLE-Source.
 - `harness/mutate.py`: writes a semantics-preserving renamed and line-shifted copy of CASTLE for contamination checks.
 - `analyzers/`: the analyser image, with versions and flags in `analyzers/README.md`.
 
 ## Status and limits
 
-- Tested: `tests/` (80 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (108 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
-- Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`) and three control conditions: one agent for every role, which isolates the separation of roles, a majority vote, and Qwen4 35B-A3B as checker, plus a fixed sanitizer rule computed from the records (`docs/role-separation-plan.md`).
+- Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`) and the controls above, on the pilot first. `scripts/serve-qwen4.sh` has checked its build and files, but has not served a request yet.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for the tested model at this quantisation.

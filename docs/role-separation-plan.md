@@ -1,6 +1,6 @@
 # Plan: does separating the roles help?
 
-Written on 24 December 2026, before the code of the new conditions. The published evidence is in `docs/related-work.md`, "Separate roles or one agent".
+Written on 24 December 2026, before the code of the new conditions, then completed the same day with their exact rules. No model has run them yet. The published evidence is in `docs/related-work.md`, "Separate roles or one agent".
 
 ## What is missing
 
@@ -22,6 +22,10 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 | F | C with Qwen4 35B-A3B as checker | F against C: another reviewer, also a larger one | about 0.7 h |
 | G | First verifier pass of C, then a fixed rule instead of the checker: keep a bug only if a sanitizer report names its line | G against C: the checker or a rule without a model | none |
 
+- D has 12 turns until the pilot fixes its limit, and the same 3 tool calls per turn as C. All its tool outputs share one context of 16,384 tokens. A conversation that overflows it counts as an unreadable answer, and the number of these is reported.
+- E drops low-severity findings first, as the CASTLE score does. Each pass then has one vote per line, and a line needs 2 of the 3. Its CWE is the one most passes give, the first pass deciding a tie. Two passes that place one bug on neighbouring lines do not add up.
+- G reads the runs of the verifier: any stack frame or error line of a sanitizer report, or a failed assertion, must name the exact line. A bug that the verifier refuted in the first pass stays out.
+- G was tried on the v3 pilot records while it was coded: on the 12 sanitizer-observable programs it keeps 5 of the 6 bugs that C finds, without its false positive. The rule was not changed after that.
 - G is computed from the records of C, on the CWEs that sanitizers can observe. The other CWEs have no report to read. It stops at the first pass, because the second one exists only when the checker asks for it.
 - F changes the model and its size together, so a gain would not show that diversity is the cause.
 - Only C against D targets the roles. E has no tools and runs at default sampling, while C runs at temperature 0.
@@ -30,7 +34,7 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 
 ## Steps
 
-1. Build `solo`, `vote`, the checker replay and the sanitizer rule, with tests against the scripted server. Pin the stock Qwen4 file in `models.lock`.
+1. Done: `solo`, `vote`, `checker-replay` and `sanitizer-rule` in `harness/run.py`, tested against the scripted server. The stock Qwen4 files are pinned in `models.lock`.
 2. Run D, E and F on the 25 pilot programs, and fix the turn limit of D.
 3. Read the pilot false positives by hand, to see how many are real weaknesses that CASTLE does not label.
 4. Amend `docs/analysis-plan.md`, with a date, before any Gemma run on the 225 programs: C against D on F1 and precision, all CWEs, bootstrap by CWE. The primary result already fixed there does not change. Tag `protocol-v4-freeze`.
