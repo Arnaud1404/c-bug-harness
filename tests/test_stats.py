@@ -38,6 +38,38 @@ def test_bootstrap_gap_needs_paired_programs_and_a_defined_precision():
     assert stats.bootstrap_precision_gap({"a": (1, 0)}, {"a": (0, 0)}, {"a": 1}) is None
 
 
+def test_f1_gap_counts_the_missed_bugs():
+    # Same precision, one bug in two missed: F1 goes from 1 to 2/3.
+    base = {"a": (1, 0), "b": (1, 0)}
+    other = {"a": (1, 0), "b": (0, 0)}
+    result = stats.bootstrap_gap(base, other, {"a": 1, "b": 1}, {"a": True, "b": True}, stats.f1, 100)
+    assert result == pytest.approx((-1 / 3, -1 / 3, -1 / 3))
+    assert stats.f1(0, 0, 0) is None
+
+
+def test_compare_prints_the_gaps_and_the_cost_of_both_runs(monkeypatch, tmp_path, capsys):
+    tests = [vulnerable("125-1"), vulnerable("22-1", 22)]
+    call = {"agent": "solo", "prompt_tokens": 100, "completion_tokens": 30, "seconds": 2.0}
+    for name, hits in (("solo/x", ["125-1"]), ("harness/x", ["125-1", "22-1"])):
+        folder = tmp_path / name
+        folder.mkdir(parents=True)
+        for test in tests:
+            findings = [{"line": 7, "cwe": 0}] if test["id"] in hits else []
+            (folder / f"{test['id']}.json").write_text(
+                json.dumps({"findings": findings, "trace": [call], "seconds": 3.0}), encoding="utf-8")
+    monkeypatch.setattr(castle, "require_pinned", lambda: None)
+    empty = {"children": [], "parents": []}
+    monkeypatch.setattr(castle, "load", lambda: {"tests": tests, "cwes": {"125": empty, "22": empty}})
+    monkeypatch.setattr(stats, "RUNS", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["stats", "--compare", "solo/x", "harness/x"])
+    assert stats.main() == 0
+    out = capsys.readouterr().out
+    assert "## harness/x minus solo/x" in out
+    assert "| all | 2 | precision | +0.000 | +0.000 to +0.000 | 1 | 0 | 1.000 |" in out
+    assert "| all | 2 | F1 | +0.333 | +0.000 to +1.000 | 1 | 0 | 1.000 |" in out
+    assert "| solo/x | 2 | 200 | 60 | 30 | 6 |" in out
+
+
 def test_bug_losses_names_the_first_stage_without_the_bug():
     hit = [{"line": 7, "cwe": 125}]
     miss = [{"line": 3, "cwe": 22}]
