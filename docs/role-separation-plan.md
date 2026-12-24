@@ -6,7 +6,7 @@ Written on 24 December 2026, before the code of the new conditions. The publishe
 
 No condition isolates the roles today. `llm` and `llm-warnings` are single calls without tools. `harness` adds tools, turns, tokens and roles at once: on the pilot, 6 times the prompt tokens of `llm-warnings` and 3 times its completion tokens.
 
-Hypothesis: separate roles help a small model that has to sort many false warnings with little context. No paper read supports this directly. The closest experiment (Tran and Kiela, distractor sentences added to an intact context) keeps the single agent ahead. A null or negative result is therefore a likely outcome and will be reported.
+Hypothesis: separate roles help a small model. In the closest controlled study (Luyten et al., December 2026), several agents never beat the same workflow in one context on recent models, and win only on two older or weaker ones, in long document searches. Gemma 4 E4B is far smaller than the models tested there, but CASTLE programs are short, so that gain may not appear. No study found answers the question for bug detection in C, so a null or negative result is possible and will be reported.
 
 ## Conditions
 
@@ -19,15 +19,18 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 | C | `harness`: the current loop, unchanged | | 1.8 h |
 | D | `solo`: one agent, one conversation, with the warnings, tools and rules of C | C against D: the separate roles | about 2 h |
 | E | `vote`: B three times at default sampling, majority per line | C against E: the whole harness or compute alone | 1.5 h |
-| F | C with Qwen4 35B-A3B as checker | F against C: another reviewer | about 0.7 h |
+| F | C with Qwen4 35B-A3B as checker | F against C: another reviewer, also a larger one | about 0.7 h |
+| G | C with a fixed rule instead of the checker: keep a bug only if a run printed a sanitizer report | G against C: the checker or a rule without a model | none |
 
+- G is computed from the records of C, on the CWEs that sanitizers can observe. The other CWEs have no report to read.
+- F changes the model and its size together, so a gain would not show that diversity is the cause.
 - Only C against D targets the roles. E has no tools and runs at default sampling, while C runs at temperature 0.
 - Three passes of B produce about as many completion tokens as C. The turn limit of D is set on the pilot to reach the same amount. Prompt tokens are not matched: E reads about half as many as C. They are reported with the number of calls.
 - F replays the last checker decision of each bug on the evidence recorded in C, so the two models never share the 8 GB of the GPU. Only `accept` keeps a bug. The result with `retry` counted as `accept` is reported too.
 
 ## Steps
 
-1. Build `solo`, `vote` and the checker replay, with tests against the scripted server. Pin the stock Qwen4 file in `models.lock`.
+1. Build `solo`, `vote`, the checker replay and the sanitizer rule, with tests against the scripted server. Pin the stock Qwen4 file in `models.lock`.
 2. Run D, E and F on the 25 pilot programs, and fix the turn limit of D.
 3. Read the pilot false positives by hand, to see how many are real weaknesses that CASTLE does not label.
 4. Amend `docs/analysis-plan.md`, with a date, before any Gemma run on the 225 programs: C against D on F1 and precision, all CWEs, bootstrap by CWE. The primary result already fixed there does not change. Tag `protocol-v4-freeze`.
