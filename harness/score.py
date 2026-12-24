@@ -167,7 +167,7 @@ def _load_runs(
     exclude_ids: set[str] | None = None,
 ) -> list[tuple[str, str, list[dict], list[dict]]]:
     loaded = []
-    for condition in ("analyzers", "llm", "llm-warnings", "harness"):
+    for condition in ("analyzers", "llm", "llm-warnings", "harness", "solo"):
         cond_dir = RUNS / condition
         if not cond_dir.is_dir():
             continue

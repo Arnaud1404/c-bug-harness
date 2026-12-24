@@ -4,6 +4,7 @@
   python -m harness.run llm          --label qwen3.5-9b [--temperature 0] [--pilot | --ids 125-1 ...]
   python -m harness.run llm-warnings --label qwen3.5-9b [--temperature 0] [--pilot]
   python -m harness.run harness      --label qwen3.5-9b [--temperature 0] [--pilot] [--no-report]
+  python -m harness.run solo         --label qwen3.5-9b [--temperature 0] [--pilot]
 
 A program already written is skipped, so a stopped run resumes. A program
 hit by a server error or a Docker failure is not written: the same command
@@ -26,7 +27,7 @@ from pathlib import Path
 
 from harness import castle, docker, loop
 from harness.analyze import RUNS, load_findings, tool_seconds
-from harness.pipeline import run_program, tool_findings
+from harness.pipeline import run_program, run_solo, tool_findings
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -238,7 +239,7 @@ def server_failure(trace: list[dict]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("condition", choices=["analyzers", "llm", "llm-warnings", "harness"])
+    parser.add_argument("condition", choices=["analyzers", "llm", "llm-warnings", "harness", "solo"])
     parser.add_argument("--label", default="")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--ids", nargs="*", default=[])
@@ -294,15 +295,19 @@ def main() -> int:
             record["findings"] = castle.parse_llm_report(test["code"], record["answer"])
         else:
             try:
-                stages = run_program(test, found, RUNS / "work" / label / test["id"],
-                                     record["trace"], write_report=not args.no_report, temperature=args.temperature)
+                if args.condition == "solo":
+                    stages = run_solo(test, found, RUNS / "work" / "solo" / label / test["id"], record["trace"],
+                                      temperature=args.temperature)
+                else:
+                    stages = run_program(test, found, RUNS / "work" / label / test["id"], record["trace"],
+                                         write_report=not args.no_report, temperature=args.temperature)
             except docker.DockerError as exc:
                 print(f"{test['id']}: not written, {exc}", file=sys.stderr, flush=True)
                 failed += 1
                 continue
             record["stages"] = stages
             record["findings"] = []
-            for bug in stages["checker"]:
+            for bug in stages["bugs" if args.condition == "solo" else "checker"]:
                 record["findings"].append({"line": bug["line"], "cwe": bug["cwe"], "severity": "",
                                            "message": bug.get("reason", "")})
         error = server_failure(record["trace"])

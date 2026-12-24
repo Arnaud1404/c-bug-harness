@@ -4,6 +4,9 @@ Each stage's output is kept, so one run scores the gain of every stage.
 Findings rejected by triage, the verifier or the checker go to "rejected"
 with the stage and the reason. Triage bugs on a line outside the program or
 on a line already kept go there with stage "harness", before scoring.
+
+run_solo is the control without separate roles: one agent with the same
+findings, tools and rules in a single conversation.
 """
 
 from __future__ import annotations
@@ -126,6 +129,46 @@ def format_runs(trace: list[dict], start: int) -> tuple[str, list[dict]]:
     return "\n\n".join(parts), runs
 
 
+def findings_task(test: dict, findings: list[dict]) -> str:
+    return (f"Program {SOURCE}:\n\n{numbered(test['code'])}\n\nFindings:\n"
+            f"{tool_findings(findings, test['name'])}")
+
+
+def checker_task(code: str, bug: dict, verdict: str, evidence: str) -> str:
+    return (f"Program {SOURCE}:\n\n{numbered(code)}\n\nReported bug: line {bug['line']}, CWE {bug['cwe']}.\n"
+            f"Verifier verdict: {verdict}.\nVerifier tool calls, as recorded:\n{evidence}")
+
+
+def keep_bugs(bugs: list[dict], code: str, stages: dict) -> list[dict]:
+    """The bugs on a line of the program, one per line as the analyser union
+    counts them, and MAX_BUGS at most. The others go to stages["rejected"]."""
+    kept = []
+    lines: set[int] = set()
+    for bug in bugs:
+        reason = ""
+        if not 1 <= bug["line"] <= code.count("\n") + 1:
+            reason = "no such line in the program"
+        elif bug["line"] in lines:
+            reason = "same line as an earlier bug"
+        if reason:
+            stages["rejected"].append({"stage": "harness", "line": bug["line"], "cwe": bug["cwe"],
+                                       "tools": bug["tools"], "reason": reason})
+        else:
+            lines.add(bug["line"])
+            kept.append(bug)
+    if len(kept) > MAX_BUGS:
+        stages["truncated_triage"] = len(kept)
+        kept = kept[:MAX_BUGS]
+    return kept
+
+
+def tag(trace: list[dict], start: int, bug: int, round_no: int) -> None:
+    """Marks the calls since trace[start], so harness.controls can read one round of one bug."""
+    for record in trace[start:]:
+        record["bug"] = bug
+        record["round"] = round_no
+
+
 def build_failed(trace: list[dict], start: int) -> bool:
     """True when build_san ran in this round and never exited 0."""
     saw_build = False
@@ -144,35 +187,17 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
     code = numbered(test["code"])
     stages: dict = {"triage": [], "verifier": [], "checker": [], "rejected": [], "invalid_calls": 0}
 
-    answer = parse_json(run_agent("triage", f"Program {SOURCE}:\n\n{code}\n\nFindings:\n"
-                                  f"{tool_findings(findings, test['name'])}", {}, trace, temperature=temperature))
+    answer = parse_json(run_agent("triage", findings_task(test, findings), {}, trace, temperature=temperature))
     if not valid_triage(answer):
         stages["invalid"] = "triage"
         stages["invalid_calls"] += 1
         return stages
     for item in answer["rejected"]:
         stages["rejected"].append({"stage": "triage", **clean_rejected(item)})
-    bugs = []
-    lines: set[int] = set()
+    cleaned = []
     for raw_bug in answer["bugs"]:
-        bug = clean_bug(raw_bug)
-        if not 1 <= bug["line"] <= test["code"].count("\n") + 1:
-            stages["rejected"].append({
-                "stage": "harness", "line": bug["line"], "cwe": bug["cwe"],
-                "tools": bug["tools"], "reason": "no such line in the program",
-            })
-        elif bug["line"] in lines:
-            # One bug per line, as the analyser union counts them.
-            stages["rejected"].append({
-                "stage": "harness", "line": bug["line"], "cwe": bug["cwe"],
-                "tools": bug["tools"], "reason": "same line as an earlier bug",
-            })
-        else:
-            lines.add(bug["line"])
-            bugs.append(bug)
-    if len(bugs) > MAX_BUGS:
-        stages["truncated_triage"] = len(bugs)
-        bugs = bugs[:MAX_BUGS]
+        cleaned.append(clean_bug(raw_bug))
+    bugs = keep_bugs(cleaned, test["code"], stages)
     stages["triage"] = bugs
 
     for idx, bug in enumerate(bugs, start=1):
@@ -190,6 +215,7 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
             if objection:
                 task += f"\n\nThe checker rejected your previous attempt: {objection}"
             verdict = parse_json(run_agent("verifier", task, tools, trace, temperature=temperature))
+            tag(trace, start, idx, round_no)
             if not isinstance(verdict, dict) or verdict.get("verdict") not in VERDICTS:
                 stages["invalid_calls"] += 1
                 verdict = {"verdict": "invalid", "reason": NO_ANSWER}
@@ -202,10 +228,9 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
                 })
                 break
             last_verdict = verdict["verdict"]
-            check = parse_json(run_agent("checker", (
-                f"Program {SOURCE}:\n\n{code}\n\nReported bug: line {bug['line']}, CWE {bug['cwe']}.\n"
-                f"Verifier verdict: {verdict['verdict']}.\nVerifier tool calls, as recorded:\n{evidence}"),
-                {}, trace, temperature=temperature))
+            check = parse_json(run_agent("checker", checker_task(test["code"], bug, verdict["verdict"], evidence),
+                                         {}, trace, temperature=temperature))
+            tag(trace, start, idx, round_no)
             decision = check.get("decision") if isinstance(check, dict) else None
             if decision not in DECISIONS:
                 stages["invalid_calls"] += 1
@@ -237,4 +262,31 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
                        "verifier": len(stages["verifier"]), "accepted": len(stages["checker"])},
         }, indent=1), {}, trace, temperature=temperature)
         (workdir / "REPORT.md").write_text(stages["report"], encoding="utf-8", newline="\n")
+    return stages
+
+
+def run_solo(test: dict, findings: list[dict], workdir: Path, trace: list[dict],
+             temperature: float | None = None) -> dict:
+    """One agent for triage, runs and review, in one conversation and one
+    workspace. Its bugs pass the same line checks as those of triage."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    (workdir / SOURCE).write_text(test["code"], encoding="utf-8", newline="\n")
+    stages: dict = {"bugs": [], "rejected": [], "invalid_calls": 0}
+    answer = parse_json(run_agent("solo", findings_task(test, findings), make_tools(workdir, test), trace,
+                                  temperature=temperature))
+    if not valid_triage(answer):
+        stages["invalid"] = "solo"
+        stages["invalid_calls"] += 1
+        return stages
+    for item in answer["rejected"]:
+        stages["rejected"].append({"stage": "solo", **clean_rejected(item)})
+    bugs = []
+    for raw_bug in answer["bugs"]:
+        if raw_bug.get("verdict") == "refuted":
+            stages["rejected"].append({"stage": "solo", **clean_rejected(raw_bug)})
+            continue
+        bug = clean_bug(raw_bug)
+        bug["verdict"] = raw_bug["verdict"] if raw_bug.get("verdict") in VERDICTS else ""
+        bugs.append(bug)
+    stages["bugs"] = keep_bugs(bugs, test["code"], stages)
     return stages

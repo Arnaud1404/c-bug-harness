@@ -29,8 +29,8 @@ def agent_names() -> list[str]:
     return names
 
 
-def test_the_four_board_agents_exist():
-    assert agent_names() == ["checker", "triage", "verifier", "writer"]
+def test_the_four_board_agents_and_the_control_exist():
+    assert agent_names() == ["checker", "solo", "triage", "verifier", "writer"]
 
 
 @pytest.mark.parametrize("name", agent_names())
@@ -1019,6 +1019,44 @@ def test_run_harness_empty_label_uses_tools_for_workdir(server, monkeypatch, tmp
     assert run.main() == 0
     assert workdirs == [tmp_path / "runs" / "work" / "tools" / "125-1"]
     assert (tmp_path / "runs" / "harness" / "tools" / "125-1.json").is_file()
+
+
+def test_solo_keeps_one_conversation_and_checks_its_bugs_like_triage(server, monkeypatch, tmp_path):
+    test = {"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True, "code": TEN_LINES,
+            "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}
+    write_raw(monkeypatch, tmp_path, test, [{"tool": "cppcheck", "line": 7, "cwe": 125, "severity": "error",
+                                             "message": "CASTLE-125-1.c: out of bounds"}])
+    monkeypatch.setattr(castle, "load", lambda: {"prompt": "Find bugs.", "tests": [test]})
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: (0, "built"))
+    monkeypatch.setattr(sys, "argv", ["run", "solo", "--label", "demo", "--temperature", "0"])
+    answer = {"bugs": [{"line": 7, "cwe": 125, "tools": ["cppcheck"], "verdict": "confirmed", "reason": "i <= 5"},
+                       {"line": 7, "cwe": 787, "verdict": "not_triggered"},
+                       {"line": 40, "cwe": 125, "verdict": ["confirmed"]},
+                       {"line": 3, "cwe": 476, "verdict": "refuted", "reason": "checked above"}],
+              "rejected": [{"line": 2, "tools": ["flawfinder"], "reason": "literal format"}]}
+    build = {"id": "1", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
+    server.replies = [reply(calls=[build]), reply(json.dumps(answer))]
+    assert run.main() == 0
+    first, second = server.seen
+    assert "line 7, CWE 125: program.c: out of bounds" in first["messages"][1]["content"]
+    assert second["messages"][:2] == first["messages"]
+    assert second["messages"][-1] == {"role": "tool", "tool_call_id": "1", "content": "exit 0\nbuilt"}
+    saved = json.loads((tmp_path / "runs" / "solo" / "demo" / "125-1.json").read_text(encoding="utf-8"))
+    assert saved["findings"] == [{"line": 7, "cwe": 125, "severity": "", "message": "i <= 5"}]
+    assert saved["stages"]["bugs"][0]["verdict"] == "confirmed"
+    rejected = []
+    for item in saved["stages"]["rejected"]:
+        rejected.append((item["stage"], item["line"]))
+    assert rejected == [("solo", 2), ("solo", 3), ("harness", 7), ("harness", 40)]
+
+
+def test_an_unreadable_solo_answer_counts_as_one_invalid_call(monkeypatch, tmp_path):
+    monkeypatch.setattr(pipeline, "run_agent", lambda *args, **kwargs: "no JSON here")
+    test = {"name": "t.c", "code": TEN_LINES, "compile": "gcc t.c -o t"}
+    stages = pipeline.run_solo(test, [], tmp_path, [])
+    assert stages["bugs"] == [] and stages["invalid"] == "solo"
+    assert score.invalid_count([{"stages": stages}]) == 1
 
 
 def test_normalize_esbmc_ignores_vfs_and_strips_any_stack_frame(tmp_path):
