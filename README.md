@@ -102,6 +102,7 @@ python -m harness.stats --llm gemma4-e4b-t0 --harness gemma4-e4b-t0 [--pilot | -
 python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
 python -m harness.stats --compare solo/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python scripts/heldout_details.py # the other figures of the report on the 225 programs
+python scripts/second_reading.py table # what the false positives of A, C, D and E really are
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
