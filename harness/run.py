@@ -13,7 +13,8 @@
 The last four read the records of the runs given to --from. Only checker-replay
 calls a model.
 
---exclude-pilot replaces --pilot for the 225 held-out programs. A program
+--exclude-pilot replaces --pilot for the 225 held-out programs. On a dataset whose
+programs name their set (harness.juliet), these are the calibration and test sets. A program
 already written is skipped, so a stopped run resumes. A program
 hit by a server error or a Docker failure is not written: the same command
 runs it again. Between programs, a hot GPU gets a pause that no recorded time
@@ -65,7 +66,7 @@ def held_out(tests: list[dict]) -> list[dict]:
 def select(tests: list[dict], pilot: bool, ids: list[str]) -> list[dict]:
     """Explicit IDs, or the pilot: one program per CWE, vulnerable for 3 CWEs
     out of 5 and clean for the other 2, so 25 CWEs give 15 and 10 as in the
-    full set."""
+    full set. A dataset that names its sets gives its calibration set instead."""
     if ids:
         chosen = []
         for t in tests:
@@ -74,6 +75,12 @@ def select(tests: list[dict], pilot: bool, ids: list[str]) -> list[dict]:
         return chosen
     if not pilot:
         return tests
+    if tests and "set" in tests[0]:
+        chosen = []
+        for t in tests:
+            if t["set"] == "calibration":
+                chosen.append(t)
+        return chosen
     by_cwe: dict[int, list[dict]] = {}
     for t in tests:
         by_cwe.setdefault(t["cwe"], []).append(t)

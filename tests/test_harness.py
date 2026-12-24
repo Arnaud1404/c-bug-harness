@@ -265,6 +265,15 @@ def test_held_out_is_the_rest_of_the_pilot():
         assert t not in rest
 
 
+def test_a_dataset_that_names_its_sets_is_split_by_them():
+    tests = [{"id": "J78-1", "cwe": 78, "vulnerable": True, "set": "test"},
+             {"id": "J78-2", "cwe": 78, "vulnerable": True, "set": "calibration"},
+             {"id": "J78-3", "cwe": 78, "vulnerable": False, "set": "calibration"}]
+    assert run.select(tests, pilot=True, ids=[]) == tests[1:]
+    assert run.held_out(tests) == tests[:1]
+    assert run.select(tests, pilot=True, ids=["J78-1"]) == tests[:1]
+
+
 def test_union_prefers_non_zero_cwe_on_same_line():
     merged = run.union([
         {"tool": "flawfinder", "line": 10, "cwe": 0, "severity": "", "message": "a"},
