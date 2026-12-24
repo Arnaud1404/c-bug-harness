@@ -22,7 +22,7 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 | F | C with Qwen4 35B-A3B as checker | F against C: another reviewer, also a larger one | about 0.7 h |
 | G | First verifier pass of C, then a fixed rule instead of the checker: keep a bug only if a sanitizer report names its line | G against C: the checker or a rule without a model | none |
 
-- D gets its reasoning back at each turn, and writes its triage before the first tool call. In C each role receives the conclusions of the previous one, so without this D would also lose its memory, and C against D would not isolate the roles.
+- D gets its reasoning back at each turn, which the chat template of Gemma renders (checked on the server before the pilot). In C each role receives the conclusions of the previous one, so without this D would also lose its memory, and C against D would not isolate the roles.
 - D has 12 turns until the pilot fixes its limit, and the same 3 tool calls per turn as C. All its tool outputs share one context of 16,384 tokens. A conversation that overflows it counts as an unreadable answer, and the number of these is reported.
 - E drops low-severity findings first, as the CASTLE score does. Each pass then has one vote per line, and a line needs 2 of the 3. Its CWE is the one most passes give, the first pass deciding a tie. Two passes that place one bug on neighbouring lines do not add up.
 - G reads the runs of the verifier: any stack frame or error line of a sanitizer report, or a failed assertion, must name the exact line. A bug that the verifier refuted in the first pass stays out.

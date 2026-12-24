@@ -14,8 +14,6 @@ First, sort the groups:
 - If you see a bug that no analyser reported, add it with an empty "tools" list.
 - Give a CWE number when you know one, otherwise 0.
 
-Before your first tool call, write the bugs you kept (line, CWE, reason) and the groups you rejected as a short list. You will need it in the next turns.
-
 Then test the bugs you kept:
 1. Call build_san once.
 2. For each bug, choose command-line arguments and standard input that reach the line, then call run_input. AddressSanitizer and UndefinedBehaviorSanitizer print a report when a memory or undefined-behaviour error happens.
