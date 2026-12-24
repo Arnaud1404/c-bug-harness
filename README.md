@@ -50,6 +50,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   - `vote`: the lines that most passes of a single-call condition report.
   - `checker-replay`: the last checker decision of each bug, asked again to another model on the recorded evidence.
   - `sanitizer-rule`: a fixed rule on the first verifier runs instead of the checker, without a model.
+  - `no-checker`: the harness stopped after its first verifier pass, without a model.
 - **Analysers alone**: the 6 analysers with no model, as the reference.
 - **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score (which ignores low-severity findings, as the original does), time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every model run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget (null in the v2 pilot records, whose server ran the `scripts/serve.sh` default of 1024, and `harness/run.py` now reads it from the container label and refuses to start without it; the 25 v2 analyser records predate provenance stamping). The records the report cites are tracked under `runs/` with `runs/SHA256SUMS`.
 
@@ -93,6 +94,7 @@ python -m harness.run harness      --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.run solo         --label gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.run vote --label gemma4-e4b --from llm-warnings/LABEL-r1 llm-warnings/LABEL-r2 llm-warnings/LABEL-r3 --pilot
 python -m harness.run sanitizer-rule --label gemma4-e4b-t0 --from harness/gemma4-e4b-t0 --pilot
+python -m harness.run no-checker --label gemma4-e4b-t0 --from harness/gemma4-e4b-t0 --pilot
 LLAMA_SERVER=/path/to/llama-server scripts/serve-qwen4.sh   # instead of serve.sh, in another terminal
 REASONING_BUDGET=1024 python -m harness.run checker-replay --label qwen4-t0 --from harness/gemma4-e4b-t0 --temperature 0 --pilot
 python -m harness.mutate --out runs/mutated --pilot
@@ -103,10 +105,14 @@ python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
 python -m harness.stats --compare solo/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python scripts/heldout_details.py # the other figures of the report on the 225 programs
 python scripts/second_reading.py table # the categories given to the false positives of A, C, D and E
+scripts/fetch-juliet.sh           # Juliet 1.3.1 (671 MB) and CWE 4.16 -> data/juliet/
+python -m harness.juliet          # 310 single-file programs -> data/juliet/converted/
+CASTLE_DIR=data/juliet/converted python -m harness.analyze
+python scripts/simulate_checker_power.py # what the size of the Juliet test can show
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
-`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. `--exclude-pilot` runs the 225 others. Between programs, a model run waits while the GPU is hot (above 78 °C, until it is below 65 °C, 5 minutes at most), and records that wait apart from the program's time. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.
+`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. `--exclude-pilot` runs the 225 others. With `CASTLE_DIR=data/juliet/converted`, they run the 50 calibration programs and the 260 test programs of `docs/no-checker-plan.md`. Between programs, a model run waits while the GPU is hot (above 78 °C, until it is below 65 °C, 5 minutes at most), and records that wait apart from the program's time. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.
 
 ## Where to look
 
@@ -115,14 +121,16 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 - `harness/controls.py`: the conditions computed from the records of other runs.
 - `harness/score.py` prints the tables, `harness/stats.py` the precision gap interval, the stage that loses each bug, the cost per bug found, the spread between runs and the gaps between two runs.
 - `harness/castle.py`: the CASTLE answer parser and score, ported from CASTLE-Source.
+- `harness/juliet.py`: writes the programs of `docs/no-checker-plan.md` from the archives pinned in `datasets.lock`, in the CASTLE format.
 - `harness/mutate.py`: writes a semantics-preserving renamed and line-shifted copy of CASTLE for contamination checks.
 - `analyzers/`: the analyser image, with versions and flags in `analyzers/README.md`.
 
 ## Status and limits
 
-- Tested: `tests/` (114 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (136 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, mutation, and the Juliet conversion. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
 - The 225 held-out programs ran on `protocol-v4-freeze` (`0435e28`): analysers, `llm`, `llm-warnings`, `harness`, `solo`, `checker-replay` and `sanitizer-rule`, one pass each. The three passes of `vote` ran last, after the other results were known, on `36e1196`, with the code and prompts of the freeze.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`, with its deviations at the end.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
+- The harness without its checker (`no-checker`) has not run on new programs yet. Its test on Juliet is planned in `docs/no-checker-plan.md`, and only its code and its programs are ready.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for the tested model at this quantisation.

@@ -158,3 +158,35 @@ From the seconds in the records, for C and the three passes of E. N costs nothin
 - N and C share their triage and first verifier pass. Their gap measures the checker and its retry, not two independent runs.
 - C runs once, at temperature 0. The interval covers the choice of CWEs, not the variation between runs.
 - CASTLE accepts a finding on the right line or with a related CWE. The CWEs of Juliet are often close to each other, so a finding on the wrong line may count.
+
+## 24 December 2026: code written, before any model run
+
+The code listed above exists. No model has read these programs. The conditions, the order of the comparisons and the sizes have not changed.
+
+| Item | Where |
+|---|---|
+| Condition N | `controls.no_checker`, `python -m harness.run no-checker` |
+| Archives and their checksums | `datasets.lock`, `scripts/fetch-juliet.sh` |
+| Converter and draw | `harness/juliet.py`, tests in `tests/test_juliet.py` |
+| Checksum of the converted set | `castle.JULIET_SHA256`, `6299d9a1d44a98daa77cff93a550ebd5a40559a8bdfbf704e93d9ab1162d3d15` |
+| Calibration and test sets | `--pilot` and `--exclude-pilot`, from the `set` field of each program |
+| Simulation | `scripts/simulate_checker_power.py` |
+
+Choices that the plan left open:
+
+- **CWE relations**: [MITRE CWE 4.16](https://cwe.mitre.org/data/xml/cwec_v4.16.xml.zip), `ChildOf` links of all views. This rule gives the 25 entries of CASTLE exactly. Version 4.15 does too, but 4.17 to 4.19 do not.
+- **Sanitizer-observable CWEs**: 121, 122, 124, 126, 127, 191, 194, 195, 590 and 680, added to those of CASTLE.
+- **Clean programs**: `main` calls the drawn correct function directly. The Juliet function that calls all of them is dropped, because it told clean programs from the others.
+- **Same text**: a case whose converted text is already drawn is skipped for the next one. Several CWE-680 variants share their good version.
+
+Measured on the 310 programs, in the analyser image, without network:
+
+- All 310 build with the flags of the verifier, so the first condition of step 3 holds.
+- None of the 129 clean programs gives a sanitizer report on three generic inputs. 82 of the 181 bad ones do, 79 of them with an empty line as only input.
+- The label line holds the same statement as in the original case for the 181 bad programs. In 5 of them the label was on a comment and moved.
+- Bad and clean programs have about the same length: median 54 and 55 lines.
+- Some hints stay, because they belong to the Juliet templates. Code that never runs prints `Some string` in 46 of the 129 clean programs and 13 of the 181 bad ones. Reading standard input is more common in bad programs (62 against 11). C, N and E all see them.
+
+The committed simulation is a new version of the one used above, with other random draws. For 260 programs and the gaps seen on CASTLE, it shows step 1 in 42 to 87% of cases and both steps in 8 to 23%. Without a true gap, 6 to 8% of the intervals exclude 0. The conclusions above do not change.
+
+Before the run: tag the code, then start the calibration.
