@@ -102,3 +102,13 @@ Written after the results.
 
 - Run under sanitizers to check: 617-7 aborts on the input `3000000000`, because it defines `NDEBUG` after including `assert.h`, 770-5 loops on a failing `accept`, and 476-6 overflows the stack on `999999999`.
 - ESBMC has 6 false positives on these programs. The report gave 4 before, from a count that merged its findings on one line.
+
+## Late run of the vote, 24 December 2026
+
+Written before its first record, and after the results of all the other conditions were known.
+
+- E (`vote`) now runs on the 225 programs: three new passes of B, labels `gemma4-e4b-v4-heldout-v1` to `v3`, at default sampling. The model, server, prompts, warnings and vote rule are those of `protocol-v4-freeze`.
+- The 5 records of the pass stopped in the morning stay out.
+- The comparisons are those already planned: C against E, and E against A, without a claim of significance. The primary result does not change.
+- The result is reported whatever it is. An incomplete pass is reported as not run.
+- The GPU clock is no longer capped, so seconds are not compared with the other conditions.
