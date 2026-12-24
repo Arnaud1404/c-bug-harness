@@ -142,9 +142,24 @@ Written after all the results. No score changes.
 | labelled bug, on another line | 9 | 4 | 2 | 6 |
 | not a defect of the program | 55 | 10 | 76 | 36 |
 
-- Agreement: the same category for the 48 findings read twice (18 of C, 15 of A, 15 of D), so there is no disagreement to list. With one reader, this shows that the rules are stable, not that they are right.
+- Agreement: the same category for the 48 findings read twice (18 of C, 15 of A, 15 of D), so there is no disagreement to list. With one reader, this shows that the reading is stable, not that it is right.
 - The sample of D held none of its 4 real findings (327-3, 770-5, 822-5, 822-6).
-- Debatable: 6 findings on key files that are too short (4 on 327-8 and 1 on 798-9 for A, 1 on 327-10 for C) are read as real. The program does read uninitialised bytes after the string, but they stay inside the buffer. Read the other way, A has 17 real findings and C 7.
-- Debatable too: 327-3 (D) is read as real because `ciphertext` overflows by one byte from 1,017 characters on, although the message calls its size sufficient. For 822-10 (A), a silent client blocks the server, which can also be seen as a design limit.
-- Reproduced in the analyser image without network, among others: a file named `x;id` runs `id` in 22-9, and one request holds the server of 617-7 for 5 s.
+- The true positives were not read again. Counting the real findings above as correct would raise the four precisions, but the opposite correction, on true positives accepted for the line or the CWE alone, is unknown.
+- Debatable, and read as real: 327-3 (D), because `ciphertext` overflows by one byte from 1,017 characters on while the message calls its size sufficient, and 822-10 (A), because a silent client blocks the server, which can also be seen as a design limit.
+- The 6 findings on key files that are too short (4 on 327-8 and 1 on 798-9 for A, 1 on 327-10 for C) depend on the stack: `sscanf` of the image reads up to the next zero byte, past the buffer when it holds none. A separate test crashes on a protected page, but the programs themselves showed no overflow, only a key made of uninitialised bytes.
+- Reproduced in the analyser image without network, among others: a file named `x;id` runs `id` in 22-9, one request holds the server of 617-7 for 5 s, and 362-8 deadlocks in 2 runs of 12 when another process sends `SIGUSR1` in a loop.
 - `docs/second-reading.tsv` holds each verdict with its reason. `python scripts/second_reading.py table` and `agreement` print the figures above.
+
+Decision rules, fixed before the first finding was read:
+
+1. Real: the mechanism of the message exists in the program as written, and some input, environment or scheduling triggers it with a consequence (undefined behaviour, crash, disclosure, bypass, wrong result).
+2. A wrong CWE with a correct message is real. A right CWE with a false mechanism is not.
+3. The message must name the defect. "Untrusted input" or "dangerous if modified" is not enough.
+4. An allocation used without a check is real.
+5. An ignored return value is real only when an invalid value is then used.
+6. `atoi` without validation is real only when the value does harm in this program.
+7. A block still allocated when `main` returns is not a defect. A leak on a repeated path is.
+8. A message that is half true is judged on its main claim.
+9. A race or a file attack is real when a second party can act in the setting of the program.
+10. Hardening advice is not a defect. A secret in the code or broken cryptography in use is.
+11. A real finding is the labelled bug only when it names that bug.
