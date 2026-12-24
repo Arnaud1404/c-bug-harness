@@ -12,7 +12,8 @@
 The last three read the records of the runs given to --from. The vote and the
 rule call no model.
 
-A program already written is skipped, so a stopped run resumes. A program
+--exclude-pilot replaces --pilot for the 225 held-out programs. A program
+already written is skipped, so a stopped run resumes. A program
 hit by a server error or a Docker failure is not written: the same command
 runs it again. Between programs, a hot GPU gets a pause that no recorded time
 includes.
@@ -43,6 +44,18 @@ FROM_RECORDS = ("vote", "sanitizer-rule", "checker-replay")
 PAUSE_ABOVE = 78   # degrees Celsius
 RESUME_BELOW = 65
 MAX_PAUSE = 300    # seconds, so a warm room or a stuck sensor cannot hang the run
+
+
+def held_out(tests: list[dict]) -> list[dict]:
+    """The programs outside the pilot."""
+    pilot = set()
+    for t in select(tests, pilot=True, ids=[]):
+        pilot.add(t["id"])
+    rest = []
+    for t in tests:
+        if t["id"] not in pilot:
+            rest.append(t)
+    return rest
 
 
 def select(tests: list[dict], pilot: bool, ids: list[str]) -> list[dict]:
@@ -313,15 +326,17 @@ def main() -> int:
     parser.add_argument("condition", choices=["analyzers", *MODEL_CONDITIONS, "vote", "sanitizer-rule"])
     parser.add_argument("--from", dest="sources", nargs="+", default=[], metavar="CONDITION/LABEL")
     parser.add_argument("--label", default="")
-    parser.add_argument("--pilot", action="store_true")
-    parser.add_argument("--ids", nargs="*", default=[])
+    programs = parser.add_mutually_exclusive_group()
+    programs.add_argument("--pilot", action="store_true")
+    programs.add_argument("--exclude-pilot", action="store_true")
+    programs.add_argument("--ids", nargs="*", default=[])
     parser.add_argument("--no-report", action="store_true")
     parser.add_argument("--temperature", type=float, default=None)
     args = parser.parse_args()
     check_sources(args.condition, args.sources)
     castle.require_pinned()
     dataset = castle.load()
-    tests = select(dataset["tests"], args.pilot, args.ids)
+    tests = held_out(dataset["tests"]) if args.exclude_pilot else select(dataset["tests"], args.pilot, args.ids)
     label = args.label or "tools"
     out_dir = RUNS / args.condition / label
     out_dir.mkdir(parents=True, exist_ok=True)

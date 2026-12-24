@@ -229,6 +229,18 @@ def test_pilot_picks_one_program_per_cwe_with_clean_ones():
     assert vuln_count == 3 and clean_count == 2
 
 
+def test_held_out_is_the_rest_of_the_pilot():
+    tests = []
+    for cwe in range(1, 6):
+        for i in range(10):
+            tests.append({"id": f"{cwe}-{i}", "cwe": cwe, "vulnerable": i < 6})
+    pilot = run.select(tests, pilot=True, ids=[])
+    rest = run.held_out(tests)
+    assert len(rest) == 45
+    for t in pilot:
+        assert t not in rest
+
+
 def test_union_prefers_non_zero_cwe_on_same_line():
     merged = run.union([
         {"tool": "flawfinder", "line": 10, "cwe": 0, "severity": "", "message": "a"},

@@ -85,7 +85,7 @@ python -m harness.stats --compare solo/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pi
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
-`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. Between programs, a model run waits while the GPU is hot (above 78 °C, until it is below 65 °C, 5 minutes at most), and records that wait apart from the program's time. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.
+`--pilot` runs 25 programs, one per CWE, 15 vulnerable and 10 clean. `--exclude-pilot` runs the 225 others. Between programs, a model run waits while the GPU is hot (above 78 °C, until it is below 65 °C, 5 minutes at most), and records that wait apart from the program's time. Omit `--temperature` to compare the `llama-server` defaults with temperature 0. The harness writes each program's report to `runs/work/<label>/<id>/REPORT.md`. On Git Bash for Windows, prefix direct `docker run` commands with `MSYS_NO_PATHCONV=1` so mount paths are not rewritten. The Python commands and `Makefile` do not need it.
 
 ## Where to look
 
