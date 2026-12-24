@@ -39,9 +39,13 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 1. Done: `solo`, `vote`, `checker-replay` and `sanitizer-rule` in `harness/run.py`, tested against the scripted server. The stock Qwen4 files are pinned in `models.lock`.
 2. Done: D, E and F on the 25 pilot programs, and the false positives read by hand. Results in `docs/analysis-plan.md`, change of 24 December.
 3. Done in the same change, before any Gemma run on the 225 programs: the comparisons, their order and the tag `protocol-v4-freeze`. The primary result already fixed there does not change.
-4. Run the 225 programs.
-5. Read the held-out false positives by hand, on a sample.
-6. Write the results and the conclusion of the report.
+4. Done: the 225 programs, except the vote (E), stopped for lack of time. The deviations are at the end of `docs/analysis-plan.md`.
+5. Done: the held-out false positives, all 18 of C and a sample of 15 for A and D.
+6. Done: the results and the conclusion are in the report.
+
+## Outcome
+
+On the 225 programs, C is more precise than D (0.77 against 0.52) and finds fewer bugs (59 against 85). The F1 gap is -0.01, with an interval of -0.11 to +0.08, so the hypothesis that separate roles help this model is not confirmed. With Qwen4 as checker (F), the F1 is 0.63 against 0.56 for C, but F changes the model and its size together.
 
 ## Limits known in advance
 

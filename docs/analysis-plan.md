@@ -83,3 +83,22 @@ Written after the pilot of the controls (`docs/role-separation-plan.md`) and bef
 - Nothing is scored before generation ends.
 - The fans stay in silent mode, which lowers the GPU clock: the seconds are not compared with earlier runs.
 - By hand, 3 of the 9 pilot false positives of A, B and C point at a real defect that CASTLE does not label: uninitialised bytes printed in 798-1, a leak when `realloc` fails in 770-7, a logic error in 617-1. The scores keep them as false positives.
+
+## Deviations of 24 December 2026
+
+Written after the results.
+
+- E (`vote`) is not run. Its three passes were estimated from the time of A, measured before the GPU clock was capped for noise. At the real pace, 17.5 s per program, they would have ended after 11:00. The first pass was stopped after a few programs, before any scoring, and its records are neither scored nor published.
+- F (`checker-replay`) ran after the other conditions were scored, from 09:26 to 10:11. Its time had been overestimated, so it was first skipped. Its model, prompt and settings were those of the freeze, and its 225 records were written before 11:00.
+- The three extra passes planned for an open primary result are not needed: the interval excludes 0.
+- Added after the results, and presented as such: the gaps between stages, the primary gap without each CWE in turn, and F against the harness stopped after the verifier.
+- The false positives were read by Claude, not blind to the condition and without a second reader: all 18 of C, and 15 each for A and D drawn with seed 0. The scores do not change.
+
+| Finding read as | C (18) | A (15) | D (15) |
+|---|---|---|---|
+| real defect that CASTLE does not label | 327-10, 617-7, 770-5, 798-9 | 327-8, 476-6 (twice) | |
+| labelled bug, on another line | 674-6, 787-5, 822-5, 822-6 | 415-3, 822-6 | |
+| not a defect of the program | 10 | 10 | 15 |
+
+- Run under sanitizers to check: 617-7 aborts on the input `3000000000`, because it defines `NDEBUG` after including `assert.h`, 770-5 loops on a failing `accept`, and 476-6 overflows the stack on `999999999`.
+- ESBMC has 6 false positives on these programs. The report gave 4 before, from a count that merged its findings on one line.
