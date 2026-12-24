@@ -45,7 +45,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   2. The verifier compiles the program with AddressSanitizer and UndefinedBehaviorSanitizer and runs it with inputs it picks, to show the bug happening.
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
-- **Controls for the separate roles** (coded, not run yet, rules in `docs/role-separation-plan.md`):
+- **Controls for the separate roles** (coded, no new model run yet, rules in `docs/role-separation-plan.md`):
   - `solo`: one agent with the findings, tools and rules of the harness, in one conversation.
   - `vote`: the lines that most passes of a single-call condition report.
   - `checker-replay`: the last checker decision of each bug, asked again to another model on the recorded evidence.
@@ -99,7 +99,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/` (108 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (110 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
 - Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`) and the controls above, on the pilot first. `scripts/serve-qwen4.sh` has checked its build and files, but has not served a request yet.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`.
