@@ -3,6 +3,7 @@
   python scripts/second_reading.py packet DIR   packet.md, labels.json and key.json, from a fixed seed
   python scripts/second_reading.py join         adds the finding behind each item to docs/second-reading.tsv
   python scripts/second_reading.py table        prints the categories per condition
+  python scripts/second_reading.py agreement    compares with the first reading, item by item
 
 The packet shows each program once, under a neutral id, with its findings. It
 leaves out what gives the condition or the label away: program id, CASTLE
@@ -31,6 +32,17 @@ CONDITIONS = {
     "D": ("solo", "gemma4-e4b-v4-heldout-t0", 80),
     "E": ("vote", "gemma4-e4b-v4-heldout", 45),
 }
+# The first reading, from docs/analysis-plan.md: programs whose findings were not
+# read as "not a defect". It covered all of C, then 15 of D and 15 of A.
+FIRST = {
+    "C": {"327-10": "unlabelled defect", "617-7": "unlabelled defect", "770-5": "unlabelled defect",
+          "798-9": "unlabelled defect", "674-6": "labelled bug, other line", "787-5": "labelled bug, other line",
+          "822-5": "labelled bug, other line", "822-6": "labelled bug, other line"},
+    "D": {},
+    "A": {"327-8": "unlabelled defect", "476-6": "unlabelled defect", "415-3": "labelled bug, other line",
+          "822-6": "labelled bug, other line"},
+}
+FIRST_SAMPLE = 15
 COLUMNS = ("item", "program", "line", "cwe", "found by", "category", "reason")
 CATEGORIES = ("unlabelled defect", "labelled bug, other line", "not a defect")
 # Wording that only a condition with tools or analyser warnings would use.
@@ -47,6 +59,21 @@ def false_positives(test: dict, findings: list[dict], groups: dict[int, set[int]
     return out
 
 
+def findings_of(name: str, tests: dict[str, dict], groups: dict[int, set[int]]) -> list[tuple]:
+    """The false positives of one condition, as (program, line, cwe, message), in file order."""
+    condition, label, expected = CONDITIONS[name]
+    out = []
+    for pid, record in stats.load(condition, label, tests).items():
+        mine = false_positives(tests[pid], record["findings"], groups)
+        if len(mine) != stats.judge(tests[pid], record["findings"], groups)["fp"]:
+            raise SystemExit(f"{name} {pid}: the split differs from castle.judge")
+        for f in mine:
+            out.append((pid, f["line"], f["cwe"], f["message"]))
+    if len(out) != expected:
+        raise SystemExit(f"{name}: {len(out)} false positives, expected {expected}")
+    return out
+
+
 def collect() -> tuple[dict[str, dict], dict[tuple, list[str]]]:
     """Held-out programs, and (program, line, cwe, message) -> one condition per finding."""
     castle.require_pinned()
@@ -56,18 +83,9 @@ def collect() -> tuple[dict[str, dict], dict[tuple, list[str]]]:
     for test in run.held_out(dataset["tests"]):
         tests[test["id"]] = test
     merged: dict[tuple, list[str]] = {}
-    for name, (condition, label, expected) in CONDITIONS.items():
-        records = stats.load(condition, label, tests)
-        total = 0
-        for pid, record in records.items():
-            mine = false_positives(tests[pid], record["findings"], groups)
-            if len(mine) != stats.judge(tests[pid], record["findings"], groups)["fp"]:
-                raise SystemExit(f"{name} {pid}: the split differs from castle.judge")
-            total += len(mine)
-            for f in mine:
-                merged.setdefault((pid, f["line"], f["cwe"], f["message"]), []).append(name)
-        if total != expected:
-            raise SystemExit(f"{name}: {total} false positives, expected {expected}")
+    for name in CONDITIONS:
+        for finding in findings_of(name, tests, groups):
+            merged.setdefault(finding, []).append(name)
     return tests, merged
 
 
@@ -159,6 +177,36 @@ def tabulate(found: dict[str, tuple], merged: dict[tuple, list[str]], verdicts: 
     return table
 
 
+def first_sample(name: str, findings: list[tuple], rng: random.Random) -> list[tuple]:
+    """The findings of the first reading. D is drawn before A, from one generator."""
+    return findings if name == "C" else rng.sample(findings, FIRST_SAMPLE)
+
+
+def print_agreement() -> None:
+    tests, merged = collect()
+    groups = castle.accepted_cwes(castle.load())
+    verdicts = read_verdicts()
+    item_of = {}
+    for item, finding in items(merged).items():
+        item_of[finding] = item
+    rng = random.Random(0)
+    for name, first in FIRST.items():
+        sample = first_sample(name, findings_of(name, tests, groups), rng)
+        drawn = set()
+        same = 0
+        for finding in sample:
+            drawn.add(finding[0])
+            before = first.get(finding[0], "not a defect")
+            now = verdicts[item_of[finding]]["category"]
+            if before == now:
+                same += 1
+            else:
+                print(f"- {name} {item_of[finding]} ({finding[0]}): first {before}, second {now}")
+        if not set(first) <= drawn:
+            raise SystemExit(f"{name}: the draw misses {sorted(set(first) - drawn)}")
+        print(f"{name}: {same} of {len(sample)} findings read twice have the same category")
+
+
 def print_table() -> None:
     _, merged = collect()
     table = tabulate(items(merged), merged, read_verdicts())
@@ -172,6 +220,8 @@ def main(argv: list[str]) -> int:
         write_packet(Path(argv[1]))
     elif argv == ["join"]:
         join()
+    elif argv == ["agreement"]:
+        print_agreement()
     elif argv == ["table"]:
         print_table()
     else:
