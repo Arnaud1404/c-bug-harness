@@ -130,61 +130,41 @@ The paper is about searching for good agent topologies. Its worked example is cl
 
 ## Separate roles or one agent: evidence for and against
 
-For these six papers, the abstract and the quoted sections were read, not the whole article. None of them tests this repository's roles on C programs.
+Searched on 24 December 2026. The abstract and the sections named here were read, not the whole articles. Most are preprints. No study found compares one agent and several agents for bug detection in C with the same tools and the same compute. A December 2026 survey lists the "effect of agent organization on vulnerability discovery at fixed consumption" as unresolved ([Weber, arXiv:2612.26154v1](https://arxiv.org/abs/2612.26154v1), Table 7, coded by agents without human assessment).
 
 ### For
 
-Huang, Chen, Mishra, Zheng, Yu, Song, Zhou, *Large Language Models Cannot Self-Correct Reasoning Yet*, ICLR 2024. [arXiv:2310.01798v2](https://arxiv.org/abs/2310.01798v2)
-
-> "our research indicates that LLMs struggle to self-correct their responses without external feedback, and at times, their performance even degrades after self-correction." (Abstract)
-
-- Supports the verifier: running the program is the external feedback. Tested on reasoning questions, not on code.
-
-Widyasari et al., *Let the Trial Begin: A Mock-Court Approach to Vulnerability Detection using LLM-Based Agents*, ICSE 2026. [arXiv:2505.10961v2](https://arxiv.org/abs/2505.10961v2)
-
-> "Removing the code author agent from VulTrial reduces P-C to 63 and increases P-V to 277." (Section 4.4, from 96 and 154. P-C counts the pairs of vulnerable and fixed code that are both classified correctly, P-V those both called vulnerable.)
-
-> "using VulTrial with GPT-3.5 outperforms GPT-4o's single-agent P-C by 28. This approach also reduces costs, requiring only $7.46 compared to GPT-4o's single-agent cost of $8.10 for the whole testing data." (Section 5)
-
-- Supports a separate checker that argues against the finding. The ablation uses a fine-tuned moderator and does not equalise the number of calls.
-
-Goel et al., *Great Models Think Alike and this Undermines AI Oversight*, 2025. [arXiv:2502.04313v2](https://arxiv.org/abs/2502.04313v2)
-
-> "LLM-as-a-judge scores favor models similar to the judge, generalizing recent self-preference results." (Abstract)
-
-- Supports a checker on another model, the idea behind an LLM council. The same abstract warns that "model mistakes are becoming more similar with increasing capabilities".
+| Source | Setup | Result | Limit |
+|---|---|---|---|
+| [Sheng et al., FuzzingBrain V2](https://arxiv.org/abs/2605.21779), Section 5.4 | 40 C/C++ bugs of the AIxCC final, components removed one at a time, same limits | 36 found, 30 without the verifier, 28 without the dynamic tools | One run, closed models, no single agent with the same tools |
+| [Widyasari et al., VulTrial](https://arxiv.org/abs/2505.10961v2), Section 4.4, ICSE 2026 | 435 pairs of vulnerable and fixed functions, four roles | 96 pairs right, 63 without the agent that argues against the finding | Number of calls not matched, tuned moderator |
+| [Li et al., MAVUL](https://arxiv.org/abs/2510.00317v1), Section V-C | Pairs of vulnerable and fixed code, analyst and reviewer | 17.5% of pairs right, 3.5% without the reviewer | Tokens not matched |
+| [Wang, 3+1 architecture](https://arxiv.org/abs/2604.21282v1), Section 5.3 | 262 C/C++ Juliet functions, three DeepSeek-V3 calls, then a local Qwen3-8B verifier | Precision from 52.6% to 62.9%, recall unchanged at 100% | No verifier of the same model to compare with, synthetic code |
+| [Tsegai et al., AIDA](https://arxiv.org/abs/2610.10608v1), Abstract | 1,247 security alerts, not code | Review in the same context does more harm than good, a separate challenger and judge reach F1 0.958 against 0.744 at best | Other domain, 18.4% of the alerts sent to a human |
 
 ### Against
 
-These results cover mathematics, multi-hop questions and general agent tasks, not bug detection.
+| Source | Setup | Result | Limit |
+|---|---|---|---|
+| [Luyten et al.](https://arxiv.org/abs/2612.28759v1), Abstract, December 2026 | One or several agents on reasoning, documents and SWE-bench, same compute | On recent models, several agents never beat the same workflow in one context. They win only on two older or weaker models, in open-ended document search | No bug detection, models far larger than Gemma 4 E4B, long tasks |
+| [Li et al.](https://arxiv.org/abs/2611.23283v1), Table 1, October 2026 | Java code review, GPT-4o-mini, one agent or one agent per quality dimension | One prompt beats 18 specialists: 55.8% against 48.6% of accurate comments. With tools the result is mixed: more valid comments for one agent (97.8% against 79.6%), more accurate ones for several (74.9% against 63.6%) | Java, comments and not bugs |
+| [Rajan](https://arxiv.org/abs/2511.16708v4), Section 5, December 2026 | 300 SWE-bench patches, one judge or four specialists of the same model | AUC 0.89 for one judge, 0.88 for the specialists, 0.90 for the mean of three runs of the judge | Differences not significant, no tools |
+| [Al Mamun et al.](https://arxiv.org/abs/2610.36947v1), Section IV, October 2026 | Java warnings and proofs, Qwen2.5-Coder 7B | Five specialist contexts do no better than one. The model rejects 70 to 100% of valid counterexamples, and a fixed rule on the tool output does better than the model | Small sets, Java. The rule also replays the counterexample |
+| [Song](https://arxiv.org/abs/2610.01471v2), Sections 5.1 and 5.4, October 2026 | 150 planted errors, reviewer of the same or another model | No significant difference overall. On code, the same model in a fresh session does better than every other model | No interval on the code category |
+| [Tran, Kiela](https://arxiv.org/abs/2604.02460v2), Section 5.3 | Multi-hop questions, same reasoning tokens | One agent stays ahead when misleading sentences are added, and loses only when much of the context is masked or replaced | No code |
+| [Huang et al.](https://arxiv.org/abs/2310.01798v2), Section 4, ICLR 2024 | GSM8K, 9 responses each | 88.2% for a majority vote, 83.0% for a debate | Mathematics, older models |
 
-Tran, Kiela, *Single-Agent LLMs Outperform Multi-Agent Systems on Multi-Hop Reasoning Under Equal Thinking Token Budgets*, 2026. [arXiv:2604.02460v2](https://arxiv.org/abs/2604.02460v2)
+Repeating the same call is also a strong baseline on C code: [Klieber et al.](https://arxiv.org/abs/2607.09979v1) (Abstract) judge static analyser alerts on Juliet, FormAI and SV-COMP. With repeated runs, models down to gpt-oss-20b reach at least 98% recall and 94.8% specificity.
 
-> "We find that SAS consistently match or outperform MAS on multi-hop reasoning tasks when reasoning tokens are held constant." (Abstract. SAS: single-agent systems, MAS: multi-agent systems)
+A security harness can help or hurt on real C/C++ projects: in [Yang et al.](https://arxiv.org/abs/2610.33509v2) (Section 5.3), with the model fixed, one lowers recall by 8.3 points and another raises it by 7.7 points, at a higher cost.
 
-> "MAS is most helpful not simply when context is longer, but when it becomes harder for a single reasoning trajectory to distinguish relevant from misleading information." (Section 5.3)
+### What the build takes from it
 
-- The advantage appears when much of the context is masked or replaced. When distractor sentences are only added, "SAS remains ahead throughout" (Section 5.3). False analyser warnings added to intact code are closer to that second case, so the paper does not predict a gain here.
-
-Huang et al., same article as above.
-
-> "for self-consistency with an equivalent number of responses, multi-agent debate significantly underperforms simple self-consistency using majority voting." (Section 4. With 9 responses: 83.0 against 88.2 on GSM8K)
-
-- Reason for the `vote` control.
-
-Dylan et al., *At Equal Inference Cost, Multi-Agent Structure Does Not Beat a Single Frozen Agent*, 2026. [arXiv:2609.04217v1](https://arxiv.org/abs/2609.04217v1)
-
-> "the full team achieves the highest mean but is not statistically better than the single agent: 0.769 versus 0.754, p = 0.80, despite using 1.8 times more evaluation calls." (Abstract. The number of calls is matched while the agents are optimised, not at evaluation)
-
-Fu et al., *Do More Agents Help? Evaluating Accuracy and Cost in LLM Multi-Agent Workflows*, 2026. [arXiv:2606.05670v2](https://arxiv.org/abs/2606.05670v2)
-
-> "EvoAgent reaches 79.70% mean pooled accuracy versus 76.65% for Core and exceeds Core in all three runs; the other five MAS trail by 1.71-8.76 percentage points." (Abstract)
-
-- Budgets are not matched: "workflows induce different call counts and realized token use" (Section 7).
-
-From all six:
-
-- Taken: the `solo` and `vote` controls and the budget match of `docs/role-separation-plan.md`. Not built yet.
+- `solo` is the comparison of Luyten et al. on a small model: the same workflow in one context.
+- `vote` is the baseline of Rajan and of Huang et al.
+- The rule on the sanitizer output comes from Al Mamun et al.: is the checker better than a fixed rule?
+- Qwen4 as checker follows Wang, against the result of Song.
+- Not built yet, see `docs/role-separation-plan.md`.
 
 ## Found but not used for the build
 
