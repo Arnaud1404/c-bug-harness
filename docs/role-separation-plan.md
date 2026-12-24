@@ -6,7 +6,7 @@ Written on 24 December 2026, before the code of the new conditions. The publishe
 
 No condition isolates the roles today. `llm` and `llm-warnings` are single calls without tools. `harness` adds tools, turns, tokens and roles at once: on the pilot, 6 times the prompt tokens of `llm-warnings` and 3 times its completion tokens.
 
-Hypothesis: separate roles help a small model. In the closest controlled study (Luyten et al., December 2026), several agents never beat the same workflow in one context on recent models, and win only on two older or weaker ones, in long document searches. Gemma 4 E4B is far smaller than the models tested there, but CASTLE programs are short, so that gain may not appear. No study found answers the question for bug detection in C, so a null or negative result is possible and will be reported.
+Hypothesis: separate roles help a small model. In the closest controlled study (Luyten et al., December 2026), several agents never beat the same workflow in one context on recent models, and win only on two older or weaker ones, in long document searches. Gemma 4 E4B is far smaller than the models tested there, but CASTLE programs are short, so that gain may not appear. Two studies on small models, on general and financial tasks, favour a vote or one agent with tools (Ferreira et al., Wang and Brorsson). No study found answers the question for bug detection in C, so a null or negative result is possible and will be reported.
 
 ## Conditions
 
@@ -20,9 +20,9 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 | D | `solo`: one agent, one conversation, with the warnings, tools and rules of C | C against D: the separate roles | about 2 h |
 | E | `vote`: B three times at default sampling, majority per line | C against E: the whole harness or compute alone | 1.5 h |
 | F | C with Qwen4 35B-A3B as checker | F against C: another reviewer, also a larger one | about 0.7 h |
-| G | C with a fixed rule instead of the checker: keep a bug only if a run printed a sanitizer report | G against C: the checker or a rule without a model | none |
+| G | First verifier pass of C, then a fixed rule instead of the checker: keep a bug only if a sanitizer report names its line | G against C: the checker or a rule without a model | none |
 
-- G is computed from the records of C, on the CWEs that sanitizers can observe. The other CWEs have no report to read.
+- G is computed from the records of C, on the CWEs that sanitizers can observe. The other CWEs have no report to read. It stops at the first pass, because the second one exists only when the checker asks for it.
 - F changes the model and its size together, so a gain would not show that diversity is the cause.
 - Only C against D targets the roles. E has no tools and runs at default sampling, while C runs at temperature 0.
 - Three passes of B produce about as many completion tokens as C. The turn limit of D is set on the pilot to reach the same amount. Prompt tokens are not matched: E reads about half as many as C. They are reported with the number of calls.
