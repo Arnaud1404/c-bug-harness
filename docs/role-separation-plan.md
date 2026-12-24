@@ -40,7 +40,7 @@ GPU time is estimated from the pilot for the 225 held-out programs, cooling paus
 2. Done: D, E and F on the 25 pilot programs, and the false positives read by hand. Results in `docs/analysis-plan.md`, change of 24 December.
 3. Done in the same change, before any Gemma run on the 225 programs: the comparisons, their order and the tag `protocol-v4-freeze`. The primary result already fixed there does not change.
 4. Done: the 225 programs. The vote (E) ran last, after the other results. The deviations are at the end of `docs/analysis-plan.md`.
-5. Done: the held-out false positives, all 18 of C and a sample of 15 for A and D.
+5. Done: the held-out false positives, all 18 of C and a sample of 15 for A and D, then all 220 of A, C, D and E in a second reading blind to the condition.
 6. Done: the results and the conclusion are in the report.
 
 ## Outcome
