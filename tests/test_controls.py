@@ -95,6 +95,33 @@ def test_the_rule_reads_the_first_round_only():
     assert spent == [("triage", None, None), ("verifier", 1, 1), ("verifier", 2, 1), ("verifier", 3, 1)]
 
 
+def test_no_checker_ignores_what_the_checker_and_the_second_round_say():
+    trace = [
+        call("verifier", 1, bug=1, round=1), call("checker", 1, bug=1, round=1),
+        call("verifier", 1, bug=1, round=2),
+        call("verifier", 1, bug=2, round=1), call("checker", 1, bug=2, round=1),
+        call("verifier", 1, bug=3, round=1), call("verifier", 1, bug=4, round=1),
+    ]
+    rejected = [{"stage": "triage", "line": 2, "reason": "safe"},
+                {"stage": "verifier", "round": 2, "line": 20, "reason": "refuted when asked again"},
+                {"stage": "checker", "round": 1, "line": 7, "reason": "no bug"},
+                {"stage": "verifier", "round": 1, "line": 8, "reason": "bounds are checked"},
+                {"stage": "verifier", "round": 1, "line": 9, "reason": pipeline.NO_ANSWER}]
+    source = record(trace, [bug(20), bug(7), bug(8), bug(9)], [bug(7)], [], rejected)
+    stages, kept = controls.no_checker(source)
+    assert stages["kept"] == [bug(20), bug(7)]
+    dropped = []
+    for item in stages["rejected"]:
+        dropped.append((item["stage"], item["line"]))
+    assert dropped == [("triage", 2), ("verifier", 8), ("verifier", 9)]
+    assert stages["invalid_calls"] == 1
+    spent = []
+    for one in kept:
+        spent.append((one["agent"], one.get("bug"), one.get("round")))
+    assert spent == [("triage", None, None), ("verifier", 1, 1), ("verifier", 2, 1), ("verifier", 3, 1),
+                     ("verifier", 4, 1)]
+
+
 def test_an_unreadable_triage_answer_gives_the_rule_nothing():
     source = record([], [], [], [], [])
     source["stages"].update({"invalid": "triage", "invalid_calls": 1})

@@ -1186,6 +1186,7 @@ def test_vote_refuses_passes_that_do_not_belong_together(monkeypatch, tmp_path, 
 @pytest.mark.parametrize(("condition", "names"), [
     ("vote", []), ("vote", ["llm/a", "llm/b"]), ("vote", ["llm/a", "llm/a", "llm/b"]),
     ("vote", ["llm/a", "llm/b", "llm-warnings/c"]), ("sanitizer-rule", ["llm/a"]),
+    ("no-checker", ["vote/a"]), ("no-checker", ["harness/a", "harness/b"]),
     ("checker-replay", ["harness/a", "harness/b"]), ("harness", ["harness/a"]),
 ])
 def test_conditions_check_the_runs_they_read(condition, names):
@@ -1217,6 +1218,11 @@ def test_checker_replay_asks_the_served_model_and_counts_the_whole_cost(server, 
     assert saved["seconds"] == pytest.approx(15 + saved["trace"][-1]["seconds"], abs=0.02)
     monkeypatch.setattr(sys, "argv", ["run", "sanitizer-rule", "--label", "demo", "--from", "harness/demo"])
     assert run.main() == 0
+    monkeypatch.setattr(sys, "argv", ["run", "no-checker", "--label", "demo", "--from", "harness/demo"])
+    assert run.main() == 0
+    saved = json.loads((tmp_path / "runs" / "no-checker" / "demo" / "125-1.json").read_text("utf-8"))
+    assert saved["findings"] == [{"line": 7, "cwe": 125, "severity": "", "message": "i <= 5"}]
+    assert saved["model"] == "gemma"
     monkeypatch.setattr(score, "RUNS", tmp_path / "runs")
     dataset = {"tests": castle.load()["tests"], "cwes": {"125": {"children": [], "parents": []}}}
     monkeypatch.setattr(castle, "load", lambda: dataset)
@@ -1226,6 +1232,7 @@ def test_checker_replay_asks_the_served_model_and_counts_the_whole_cost(server, 
     assert "| checker-replay/demo-qwen4 checker | 1 | 1 | 0 |" in out
     assert "| checker-replay/demo-qwen4 checker-or-retry | 1 | 1 | 0 |" in out
     assert "| sanitizer-rule/demo | 1 | 0 | 1 |" in out
+    assert "| no-checker/demo | 1 | 1 | 0 |" in out
 
 
 def test_normalize_esbmc_ignores_vfs_and_strips_any_stack_frame(tmp_path):

@@ -177,7 +177,7 @@ def _load_runs(
 ) -> list[tuple[str, str, list[dict], list[dict]]]:
     loaded = []
     for condition in ("analyzers", "llm", "llm-warnings", "harness", "solo", "vote", "sanitizer-rule",
-                      "checker-replay"):
+                      "no-checker", "checker-replay"):
         cond_dir = RUNS / condition
         if not cond_dir.is_dir():
             continue

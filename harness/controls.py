@@ -2,6 +2,7 @@
 
 - vote: a finding stays when most passes of one single-call condition report its line.
 - sanitizer_rule: the first verifier pass of the harness, then a fixed rule instead of the checker.
+- no_checker: the harness stopped after its first verifier pass.
 - replay_checker: the last checker decision of each bug, asked again to the model being served.
 """
 
@@ -98,12 +99,12 @@ def reported_lines(calls: list[dict]) -> set[int]:
     return lines
 
 
-def sanitizer_rule(record: dict) -> tuple[dict, list[dict]]:
-    """Stages and trace of the rule: a bug that the verifier did not refute in
-    round 1 stays when a sanitizer report of that round names its line. The
-    second round is left out, because the checker asks for it."""
+def first_round(record: dict) -> tuple[dict, list[dict], list[tuple[dict, list[dict]]]]:
+    """What triage and the first verifier pass leave, before the checker says
+    anything: the stages, the trace, and each bug still standing with its
+    verifier calls. The second round is left out, because the checker asks for it."""
     source = record["stages"]
-    stages: dict = {"triage": source["triage"], "rule": [], "rejected": [], "invalid_calls": 0}
+    stages: dict = {"triage": source["triage"], "rejected": [], "invalid_calls": 0}
     if "invalid" in source:
         stages["invalid"] = source["invalid"]
         stages["invalid_calls"] = 1
@@ -121,14 +122,34 @@ def sanitizer_rule(record: dict) -> tuple[dict, list[dict]]:
         if call["agent"] == "triage":
             trace.append(call)
     rounds = bug_rounds(record)
+    standing = []
     for index, bug in enumerate(source["triage"], start=1):
         calls = []
         for call in rounds[(index, 1)]:
             if call["agent"] == "verifier":
                 calls.append(call)
         trace.extend(calls)
-        if bug["line"] in dropped:
-            continue
+        if bug["line"] not in dropped:
+            standing.append((bug, calls))
+    return stages, trace, standing
+
+
+def no_checker(record: dict) -> tuple[dict, list[dict]]:
+    """Stages and trace of the harness stopped after the first verifier pass:
+    a bug stays unless the verifier refuted it or gave no readable answer."""
+    stages, trace, standing = first_round(record)
+    stages["kept"] = []
+    for bug, _ in standing:
+        stages["kept"].append(bug)
+    return stages, trace
+
+
+def sanitizer_rule(record: dict) -> tuple[dict, list[dict]]:
+    """Stages and trace of the rule: a bug that the verifier did not refute in
+    round 1 stays when a sanitizer report of that round names its line."""
+    stages, trace, standing = first_round(record)
+    stages["rule"] = []
+    for bug, calls in standing:
         if bug["line"] in reported_lines(calls):
             stages["rule"].append(bug)
         else:
