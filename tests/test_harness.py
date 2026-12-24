@@ -1059,6 +1059,102 @@ def test_an_unreadable_solo_answer_counts_as_one_invalid_call(monkeypatch, tmp_p
     assert score.invalid_count([{"stages": stages}]) == 1
 
 
+STAMP = {"git_commit": "a", "git_dirty": False, "castle_commit": "", "dataset_dir": "data/castle",
+         "prompts_sha256": "p", "reasoning_budget": 1024}
+
+
+def controls_setup(monkeypatch, tmp_path: Path, runs: dict[str, dict]) -> None:
+    """One program, and the record of each run called condition/label."""
+    test = {"id": "125-1", "name": "CASTLE-125-1.c", "cwe": 125, "vulnerable": True, "lines": [7],
+            "code": TEN_LINES, "compile": "gcc CASTLE-125-1.c -o CASTLE-125-1"}
+    monkeypatch.setattr(castle, "load", lambda: {"prompt": "Find bugs.", "tests": [test]})
+    monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(run, "build_provenance", lambda dataset, condition: dict(STAMP))
+    for name, extra in runs.items():
+        path = tmp_path / "runs" / name / "125-1.json"
+        path.parent.mkdir(parents=True)
+        base = {"id": "125-1", "model": "gemma", "temperature": None, "provenance": STAMP, "trace": []}
+        path.write_text(json.dumps({**base, **extra}), encoding="utf-8")
+
+
+def test_vote_adds_up_its_passes_without_a_server(monkeypatch, tmp_path):
+    seen = {"line": 7, "cwe": 125, "severity": "high", "message": "oob"}
+    call = {"agent": "llm-warnings", "seconds": 2.0, "prompt_tokens": 10, "completion_tokens": 5, "calls": []}
+    runs = {}
+    for label, found, answer in (("r1", [seen], "```json\n[]\n```"), ("r2", [seen], "```json\n[]\n```"),
+                                 ("r3", [], "nothing")):
+        runs[f"llm-warnings/{label}"] = {"findings": found, "answer": answer, "trace": [call], "seconds": 2.5}
+    controls_setup(monkeypatch, tmp_path, runs)
+    monkeypatch.setattr(sys, "argv", ["run", "vote", "--label", "demo", "--from", *runs])
+    assert run.main() == 0
+    saved = json.loads((tmp_path / "runs" / "vote" / "demo" / "125-1.json").read_text(encoding="utf-8"))
+    assert saved["findings"] == [{**seen, "severity": "", "votes": 2}]
+    assert (saved["model"], len(saved["trace"]), saved["seconds"]) == ("gemma", 3, 7.5)
+    assert sorted(saved["provenance"]["sources"]) == sorted(runs)
+    assert score.invalid_count([saved]) == 1
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ({"temperature": 0.0}, "temperature 0"),
+    ({"provenance": {**STAMP, "dataset_dir": "runs/mutated"}}, "another dataset_dir"),
+    ({"provenance": {**STAMP, "reasoning_budget": 0}}, "different settings"),
+])
+def test_vote_refuses_passes_that_do_not_belong_together(monkeypatch, tmp_path, change, message):
+    good = {"findings": [], "answer": "", "seconds": 1.0}
+    controls_setup(monkeypatch, tmp_path, {"llm/r1": good, "llm/r2": good, "llm/r3": {**good, **change}})
+    monkeypatch.setattr(sys, "argv", ["run", "vote", "--from", "llm/r1", "llm/r2", "llm/r3"])
+    with pytest.raises(SystemExit, match=message):
+        run.main()
+    monkeypatch.setattr(sys, "argv", ["run", "vote", "--from", "llm/r1", "llm/r2", "llm/r4"])
+    with pytest.raises(SystemExit, match="llm/r4: no record"):
+        run.main()
+
+
+@pytest.mark.parametrize(("condition", "names"), [
+    ("vote", []), ("vote", ["llm/a", "llm/b"]), ("vote", ["llm/a", "llm/a", "llm/b"]),
+    ("vote", ["llm/a", "llm/b", "llm-warnings/c"]), ("sanitizer-rule", ["llm/a"]),
+    ("checker-replay", ["harness/a", "harness/b"]), ("harness", ["harness/a"]),
+])
+def test_conditions_check_the_runs_they_read(condition, names):
+    with pytest.raises(SystemExit):
+        run.check_sources(condition, names)
+
+
+def test_checker_replay_asks_the_served_model_and_counts_the_whole_cost(server, monkeypatch, tmp_path, capsys):
+    bug = {"line": 7, "cwe": 125, "tools": [], "reason": "i <= 5"}
+    trace = []
+    for agent, seconds in (("triage", 3.0), ("verifier", 4.0), ("checker", 5.0)):
+        trace.append({"agent": agent, "turn": 1, "seconds": seconds, "model": "gemma", "prompt_tokens": 10,
+                      "completion_tokens": 5, "calls": []})
+    stages = {"triage": [bug], "verifier": [{**bug, "verdict": "confirmed"}], "checker": [], "invalid_calls": 0,
+              "rejected": [{"stage": "checker", "round": 1, **bug}]}
+    controls_setup(monkeypatch, tmp_path, {"harness/demo": {"trace": trace, "stages": stages, "findings": [],
+                                                            "temperature": 0.0, "seconds": 20.0}})
+    monkeypatch.setattr(sys, "argv", ["run", "checker-replay", "--label", "demo-qwen4", "--from", "harness/demo",
+                                      "--temperature", "0"])
+    server.replies = [reply('{"decision": "accept"}')]
+    assert run.main() == 0
+    assert server.seen[0]["temperature"] == 0
+    assert "Verifier verdict: confirmed." in server.seen[0]["messages"][1]["content"]
+    saved = json.loads((tmp_path / "runs" / "checker-replay" / "demo-qwen4" / "125-1.json").read_text("utf-8"))
+    assert saved["findings"] == [{"line": 7, "cwe": 125, "severity": "", "message": "i <= 5"}]
+    assert saved["model"] == "scripted-model.gguf"
+    assert saved["provenance"]["sources"]["harness/demo"]["model"] == "gemma"
+    # 8 s of containers, 7 s of kept calls, and the new call; the replaced decision is not counted.
+    assert saved["seconds"] == pytest.approx(15 + saved["trace"][-1]["seconds"], abs=0.02)
+    monkeypatch.setattr(sys, "argv", ["run", "sanitizer-rule", "--label", "demo", "--from", "harness/demo"])
+    assert run.main() == 0
+    monkeypatch.setattr(score, "RUNS", tmp_path / "runs")
+    dataset = {"tests": castle.load()["tests"], "cwes": {"125": {"children": [], "parents": []}}}
+    monkeypatch.setattr(castle, "load", lambda: dataset)
+    monkeypatch.setattr(castle, "require_pinned", lambda: None)
+    assert score.main([]) == 0
+    out = capsys.readouterr().out
+    assert "| checker-replay/demo-qwen4 checker | 1 | 1 | 0 |" in out
+    assert "| checker-replay/demo-qwen4 checker-or-retry | 1 | 1 | 0 |" in out
+    assert "| sanitizer-rule/demo | 1 | 0 | 1 |" in out
+
+
 def test_normalize_esbmc_ignores_vfs_and_strips_any_stack_frame(tmp_path):
     log = (
         "Violated property:\n"

@@ -5,6 +5,12 @@
   python -m harness.run llm-warnings --label qwen3.5-9b [--temperature 0] [--pilot]
   python -m harness.run harness      --label qwen3.5-9b [--temperature 0] [--pilot] [--no-report]
   python -m harness.run solo         --label qwen3.5-9b [--temperature 0] [--pilot]
+  python -m harness.run vote           --label L --from llm-warnings/L-r1 llm-warnings/L-r2 llm-warnings/L-r3 [--pilot]
+  python -m harness.run sanitizer-rule --label L --from harness/L [--pilot]
+  python -m harness.run checker-replay --label L-qwen4 --from harness/L [--temperature 0] [--pilot]
+
+The last three read the records of the runs given to --from. The vote and the
+rule call no model.
 
 A program already written is skipped, so a stopped run resumes. A program
 hit by a server error or a Docker failure is not written: the same command
@@ -25,11 +31,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from harness import castle, docker, loop
+from harness import castle, controls, docker, loop
 from harness.analyze import RUNS, load_findings, tool_seconds
 from harness.pipeline import run_program, run_solo, tool_findings
 
 ROOT = Path(__file__).resolve().parent.parent
+MODEL_CONDITIONS = ("llm", "llm-warnings", "harness", "solo", "checker-replay")
+FROM_RECORDS = ("vote", "sanitizer-rule", "checker-replay")
 
 # A laptop GPU under load for long slows down near 87 C, and the whole machine with it.
 PAUSE_ABOVE = 78   # degrees Celsius
@@ -176,7 +184,7 @@ def build_provenance(dataset: dict, condition: str) -> dict:
         "dataset_dir": _dataset_label(castle_dir),
         "prompts_sha256": prompts_sha256(dataset.get("prompt", "")),
     }
-    if condition != "analyzers":
+    if condition in MODEL_CONDITIONS:
         budget = server_reasoning_budget()
         if budget is None:
             # A run record without its budget cannot show which setting produced it.
@@ -237,23 +245,89 @@ def server_failure(trace: list[dict]) -> str:
     return ""
 
 
+def check_sources(condition: str, names: list[str]) -> None:
+    if condition not in FROM_RECORDS:
+        if names:
+            raise SystemExit(f"{condition} reads no other run: remove --from")
+        return
+    if condition == "vote":
+        if len(names) < 3 or len(names) % 2 == 0 or len(set(names)) != len(names):
+            raise SystemExit("vote needs --from with an odd number of different runs, 3 at least")
+        kinds = set()
+        for name in names:
+            kinds.add(name.split("/")[0])
+        if kinds not in ({"llm"}, {"llm-warnings"}):
+            raise SystemExit("vote needs passes of one single-call condition")
+    elif len(names) != 1 or not names[0].startswith("harness/"):
+        raise SystemExit(f"{condition} needs --from harness/LABEL")
+
+
+def load_sources(names: list[str], tests: list[dict], provenance: dict, repeated: bool) -> dict[str, list[dict]]:
+    """The records of each program in the runs called condition/label. Every
+    file is checked before the first model call. repeated is for passes of
+    one condition, which must share their settings and be sampled."""
+    sources: dict[str, list[dict]] = {}
+    for test in tests:
+        records = []
+        settings = set()
+        for name in names:
+            path = RUNS / name / f"{test['id']}.json"
+            if not path.is_file():
+                raise SystemExit(f"{name}: no record for {test['id']}")
+            record = json.loads(path.read_text(encoding="utf-8"))
+            stamp = record["provenance"]
+            for key in ("dataset_dir", "castle_commit"):
+                if stamp[key] != provenance[key]:
+                    raise SystemExit(f"{name}: {test['id']} has another {key}")
+            if repeated and record["temperature"] == 0:
+                raise SystemExit(f"{name}: passes at temperature 0 repeat one answer, a vote needs sampled ones")
+            shared = {"model": record["model"], "temperature": record["temperature"]}
+            for key, value in stamp.items():
+                if not key.startswith("git_"):
+                    shared[key] = value
+            settings.add(json.dumps(shared, sort_keys=True))
+            records.append(record)
+        if len(settings) > 1:
+            raise SystemExit(f"{test['id']}: the passes have different settings")
+        sources[test["id"]] = records
+    return sources
+
+
+def source_stamps(names: list[str], records: list[dict]) -> dict:
+    stamps = {}
+    for name, record in zip(names, records, strict=True):
+        stamps[name] = {"model": record["model"], "temperature": record["temperature"],
+                        "provenance": record["provenance"]}
+    return stamps
+
+
+def model_seconds(trace: list[dict]) -> float:
+    total = 0.0
+    for call in trace:
+        total += call["seconds"]
+    return total
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("condition", choices=["analyzers", "llm", "llm-warnings", "harness", "solo"])
+    parser.add_argument("condition", choices=["analyzers", *MODEL_CONDITIONS, "vote", "sanitizer-rule"])
+    parser.add_argument("--from", dest="sources", nargs="+", default=[], metavar="CONDITION/LABEL")
     parser.add_argument("--label", default="")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--ids", nargs="*", default=[])
     parser.add_argument("--no-report", action="store_true")
     parser.add_argument("--temperature", type=float, default=None)
     args = parser.parse_args()
+    check_sources(args.condition, args.sources)
     castle.require_pinned()
     dataset = castle.load()
     tests = select(dataset["tests"], args.pilot, args.ids)
     label = args.label or "tools"
     out_dir = RUNS / args.condition / label
     out_dir.mkdir(parents=True, exist_ok=True)
-    model = served_model() if args.condition != "analyzers" else None
+    model = served_model() if args.condition in MODEL_CONDITIONS else None
     provenance = build_provenance(dataset, args.condition)
+    sources = load_sources(args.sources, tests, provenance, repeated=args.condition == "vote")
     failed = 0
 
     for test in tests:
@@ -261,13 +335,15 @@ def main() -> int:
         if out.exists():
             continue
         found = []
-        if args.condition != "llm":
+        if args.condition != "llm" and not args.sources:
             found = load_findings(test)
         record: dict = {
             "id": test["id"], "model": model, "temperature": args.temperature,
             "provenance": provenance, "trace": [],
         }
-        if args.condition != "analyzers":
+        if args.sources:
+            record["provenance"] = {**provenance, "sources": source_stamps(args.sources, sources[test["id"]])}
+        if args.condition in MODEL_CONDITIONS:
             record["cooling_seconds"] = cool_down()
         start = time.monotonic()
         if args.condition == "analyzers":
@@ -293,11 +369,26 @@ def main() -> int:
                                       None, record["trace"], args.temperature)
             record["answer"] = (message.get("content") or "") if message else ""
             record["findings"] = castle.parse_llm_report(test["code"], record["answer"])
+        elif args.condition == "vote":
+            passes = sources[test["id"]]
+            record["model"] = passes[0]["model"]
+            record["answers"] = []
+            for one in passes:
+                record["answers"].append(one["answer"])
+                record["trace"].extend(one["trace"])
+            record["findings"] = controls.vote(passes)
         else:
             try:
                 if args.condition == "solo":
                     stages = run_solo(test, found, RUNS / "work" / "solo" / label / test["id"], record["trace"],
                                       temperature=args.temperature)
+                elif args.condition == "sanitizer-rule":
+                    source = sources[test["id"]][0]
+                    record["model"] = source["model"]
+                    record["temperature"] = source["temperature"]
+                    stages, record["trace"] = controls.sanitizer_rule(source)
+                elif args.condition == "checker-replay":
+                    stages = controls.replay_checker(test, sources[test["id"]][0], record["trace"], args.temperature)
                 else:
                     stages = run_program(test, found, RUNS / "work" / label / test["id"], record["trace"],
                                          write_report=not args.no_report, temperature=args.temperature)
@@ -307,7 +398,7 @@ def main() -> int:
                 continue
             record["stages"] = stages
             record["findings"] = []
-            for bug in stages["bugs" if args.condition == "solo" else "checker"]:
+            for bug in stages[{"solo": "bugs", "sanitizer-rule": "rule"}.get(args.condition, "checker")]:
                 record["findings"].append({"line": bug["line"], "cwe": bug["cwe"], "severity": "",
                                            "message": bug.get("reason", "")})
         error = server_failure(record["trace"])
@@ -319,6 +410,12 @@ def main() -> int:
         if args.condition == "analyzers":
             # The tools ran earlier, in harness.analyze.
             record["seconds"] = round(sum(record["tool_seconds"].values()), 2)
+        elif args.sources:
+            # What the condition costs from scratch: its model calls, and all the containers of its sources.
+            seconds = model_seconds(record["trace"])
+            for source in sources[test["id"]]:
+                seconds += source["seconds"] - model_seconds(source["trace"])
+            record["seconds"] = round(seconds, 2)
         out.write_text(json.dumps(record, indent=1), encoding="utf-8")
         tokens = 0
         for r in record["trace"]:

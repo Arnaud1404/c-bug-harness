@@ -54,6 +54,15 @@ def mcnemar(b: int, c: int) -> float:
     return min(1.0, 2 * tail / 2 ** n)
 
 
+def unreadable(answer: str) -> bool:
+    """castle.parse_llm_report reads no JSON list as no finding; for the model it is an invalid answer."""
+    match = castle.JSON_BLOCK.search(answer)
+    try:
+        return match is None or not isinstance(json.loads(match.group("json")), list)
+    except json.JSONDecodeError:
+        return True
+
+
 def invalid_count(records: list[dict]) -> int:
     total = 0
     for record in records:
@@ -64,18 +73,18 @@ def invalid_count(records: list[dict]) -> int:
             elif "invalid" in stages:
                 total += 1
             continue
+        if "answers" in record:
+            # A vote counts the unreadable answers of its passes.
+            for answer in record["answers"]:
+                if unreadable(answer):
+                    total += 1
+            continue
         if "answer" not in record:
             for call in record.get("trace", []):
                 if call.get("error"):
                     total += 1
             continue
-        # castle.parse_llm_report reads no JSON list as no finding; for the model it is an invalid answer.
-        match = castle.JSON_BLOCK.search(record["answer"])
-        try:
-            valid = match is not None and isinstance(json.loads(match.group("json")), list)
-        except json.JSONDecodeError:
-            valid = False
-        if not valid:
+        if unreadable(record["answer"]):
             total += 1
     return total
 
@@ -167,7 +176,8 @@ def _load_runs(
     exclude_ids: set[str] | None = None,
 ) -> list[tuple[str, str, list[dict], list[dict]]]:
     loaded = []
-    for condition in ("analyzers", "llm", "llm-warnings", "harness", "solo"):
+    for condition in ("analyzers", "llm", "llm-warnings", "harness", "solo", "vote", "sanitizer-rule",
+                      "checker-replay"):
         cond_dir = RUNS / condition
         if not cond_dir.is_dir():
             continue
@@ -241,6 +251,8 @@ def print_section(
         views: dict[str, list[list[dict]]] = {"": []}
         if condition == "harness":
             views = {" triage": [], " verifier": [], " checker": []}
+        elif condition == "checker-replay":
+            views = {" checker": [], " checker-or-retry": []}
         for r in records:
             for view in views:
                 stage = view.strip()
@@ -254,7 +266,7 @@ def print_section(
                 tests,
                 findings,
                 groups,
-                records if view in ("", " checker") else stage_records(records, view.strip()),
+                stage_records(records, view.strip()) if view in (" triage", " verifier") else records,
             )
             print(line)
             if view in ("", " checker"):
