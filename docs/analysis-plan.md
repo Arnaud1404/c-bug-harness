@@ -91,8 +91,8 @@ Written after the results.
 - E (`vote`) is not run. Its three passes were estimated from the time of A, measured before the GPU clock was capped for noise. At the real pace, 17.5 s per program, they would have ended after 11:00. The first pass was stopped after a few programs, before any scoring, and its records are neither scored nor published.
 - F (`checker-replay`) ran after the other conditions were scored, from 09:26 to 10:11. Its time had been overestimated, so it was first skipped. Its model, prompt and settings were those of the freeze, and its 225 records were written before 11:00.
 - The three extra passes planned for an open primary result are not needed: the interval excludes 0.
-- Added after the results, and presented as such: the gaps between stages, the primary gap without each CWE in turn, and F against the harness stopped after the verifier.
-- The false positives were read by Claude, not blind to the condition and without a second reader: all 18 of C, and 15 each for A and D drawn with seed 0. The scores do not change.
+- Added after the results, and presented as such: the gaps between stages, the primary gap without each CWE in turn, and F against the harness stopped after the verifier. `scripts/heldout_details.py` prints them.
+- The false positives were read by Claude, not blind to the condition and without a second reader: all 18 of C, and 15 each for A and D drawn with seed 0. The scores do not change. A finding counts as the labelled bug only when it names the defect: for D, 787-3 only says that `getenv` returns untrusted input, without the overflow that follows.
 
 | Finding read as | C (18) | A (15) | D (15) |
 |---|---|---|---|

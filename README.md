@@ -69,7 +69,7 @@ On the 225 programs kept out of the pilot, one pass at temperature 0. The primar
 | Harness with Qwen4 as checker (`checker-replay`) | 66 | 8 | 0.89 | 0.49 | 0.63 | 22,216 |
 
 - Separate roles make the harness more precise than one agent (+0.25, interval +0.15 to +0.34), but it finds fewer bugs, and the F1 gap stays open (-0.01, interval -0.11 to +0.08).
-- Triage brings most of the primary gain. With Gemma as checker, 17 of the 31 rejected bugs were real.
+- Triage brings most of the primary gain. With Gemma as checker, 17 of the 31 bugs it drops were real.
 - The three-pass vote ran on the pilot only.
 
 ## Safety
@@ -99,6 +99,7 @@ python -m harness.score [--exclude-pilot]
 python -m harness.stats --llm gemma4-e4b-t0 --harness gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
 python -m harness.stats --compare solo/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pilot | --exclude-pilot]
+python scripts/heldout_details.py # the other figures of the report on the 225 programs
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
