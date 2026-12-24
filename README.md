@@ -37,7 +37,7 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
 ## What is measured
 
 - **Test set**: CASTLE, a public benchmark of 250 small C programs. 150 have a known bug on a known line, and 100 have no bug.
-- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (`UD-IQ4_XS`), only replays the decisions of the checker, and has not run yet.
+- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (`UD-IQ4_XS`), only replays the decisions of the checker.
 - **Model alone**: the model reads the code with CASTLE's own prompt and lists the bugs it sees.
 - **Model plus warnings (`llm-warnings`)**: single-call control giving the model the same CASTLE prompt plus anonymized, severity-filtered static analyser findings, without the agent loop or sandbox.
 - **Model plus harness**: the analysers run first, then four agents work in turn.
@@ -45,15 +45,32 @@ The verifier's tools run in a container with no network, 2 GB of memory and 256 
   2. The verifier compiles the program with AddressSanitizer and UndefinedBehaviorSanitizer and runs it with inputs it picks, to show the bug happening.
   3. The checker reads what really ran and accepts the bug, rejects it, or sends it back to the verifier once.
   4. The writer turns the accepted bugs into `REPORT.md`.
-- **Controls for the separate roles** (coded, no new model run yet, rules in `docs/role-separation-plan.md`):
+- **Controls for the separate roles** (rules in `docs/role-separation-plan.md`):
   - `solo`: one agent with the findings, tools and rules of the harness, in one conversation.
   - `vote`: the lines that most passes of a single-call condition report.
   - `checker-replay`: the last checker decision of each bug, asked again to another model on the recorded evidence.
   - `sanitizer-rule`: a fixed rule on the first verifier runs instead of the checker, without a model.
 - **Analysers alone**: the 6 analysers with no model, as the reference.
-- **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score (which ignores low-severity findings, as the original does), time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every model run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget (null in the v2 pilot records, whose server ran the `scripts/serve.sh` default of 1024, and `harness/run.py` now reads it from the container label and refuses to start without it; the 25 v2 analyser records predate provenance stamping). The v2 and v3 pilot records the report cites are tracked under `runs/` with `runs/SHA256SUMS`.
+- **Scores**: precision, recall, line-exact recall (`line-rec`), recall needing both the line and a related CWE (`strict-rec`, CASTLE accepts either), F1, false-positive rate (FPR) on clean programs, CASTLE score (which ignores low-severity findings, as the original does), time, tokens, and invalid answers, reported overall and split into sanitizer-observable (12 CWEs) vs non-sanitizer (13 CWEs) buckets. Scores are computed after triage, after the verifier and after the checker, so one run gives the gain of each agent. Every model run record stamps git commit, CASTLE commit, dataset directory, prompt SHA-256, and server reasoning budget (null in the v2 pilot records, whose server ran the `scripts/serve.sh` default of 1024, and `harness/run.py` now reads it from the container label and refuses to start without it; the 25 v2 analyser records predate provenance stamping). The records the report cites are tracked under `runs/` with `runs/SHA256SUMS`.
 
 Out of scope: real-world code bases, fixing bugs, training a model, and paid cloud models (the report gives dated runs of Claude Sonnet 5.6 as a reference, outside the comparison).
+
+## Results
+
+On the 225 programs kept out of the pilot, one pass at temperature 0. The primary result, fixed before the runs, is the precision gap between the harness and the model alone on the 108 programs of the 12 sanitizer-observable CWEs: 0.52 to 0.86, so +0.34 with a 95% interval of +0.16 to +0.49, for the same recall (0.66).
+
+| All 225 programs | TP | FP | Precision | Recall | F1 | Tokens per bug found |
+|---|---|---|---|---|---|---|
+| ESBMC alone | 45 | 6 | 0.88 | 0.33 | 0.48 | none |
+| Model alone | 83 | 77 | 0.52 | 0.61 | 0.56 | 3,997 |
+| Model plus warnings | 85 | 103 | 0.45 | 0.63 | 0.53 | 5,131 |
+| Harness | 59 | 18 | 0.77 | 0.44 | 0.56 | 25,538 |
+| Single agent, same tools and rules (`solo`) | 85 | 80 | 0.52 | 0.63 | 0.57 | 21,610 |
+| Harness with Qwen4 as checker (`checker-replay`) | 66 | 8 | 0.89 | 0.49 | 0.63 | 22,216 |
+
+- Separate roles make the harness more precise than one agent (+0.25, interval +0.15 to +0.34), but it finds fewer bugs, and the F1 gap stays open (-0.01, interval -0.11 to +0.08).
+- Triage brings most of the primary gain. With Gemma as checker, 17 of the 31 rejected bugs were real.
+- The three-pass vote ran on the pilot only.
 
 ## Safety
 
@@ -99,9 +116,9 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/` (110 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (114 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
-- Not run yet: full 250-program sweep (reporting the 225 held-out programs separately via `python -m harness.score --exclude-pilot`) and the controls above, on the pilot first. `scripts/serve-qwen4.sh` has checked its build and files, but has not served a request yet.
-- The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`.
+- The 225 held-out programs ran on `protocol-v4-freeze` (`0435e28`): analysers, `llm`, `llm-warnings`, `harness`, `solo`, `checker-replay` and `sanitizer-rule`, one pass each. `vote` ran on the pilot only.
+- The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`, with its deviations at the end.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for the tested model at this quantisation.
