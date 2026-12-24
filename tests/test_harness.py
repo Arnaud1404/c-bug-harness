@@ -4,6 +4,7 @@ verifier/checker rounds of the pipeline."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -904,6 +905,17 @@ def test_a_dataset_off_the_pinned_commit_is_refused(monkeypatch, tmp_path):
     subprocess.run([*git, "add", "program.c"], check=True, capture_output=True)
     with pytest.raises(SystemExit, match="modified files"):
         castle.require_pinned()
+
+
+def test_an_edited_juliet_set_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(castle, "CASTLE_DIR", tmp_path)
+    castle.dataset_path().parent.mkdir()
+    content = json.dumps({"dataset": castle.JULIET_NAME, "tests": []}).encode()
+    castle.dataset_path().write_bytes(content)
+    with pytest.raises(SystemExit, match="harness.juliet"):
+        castle.require_pinned()
+    monkeypatch.setattr(castle, "JULIET_SHA256", hashlib.sha256(content).hexdigest())
+    castle.require_pinned()
 
 
 def test_run_llm_works_without_raw_findings_and_queries_served_model(server, monkeypatch, tmp_path):

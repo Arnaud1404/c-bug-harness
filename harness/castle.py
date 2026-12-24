@@ -9,6 +9,7 @@ judge never scores findings on clean programs (vulnerable: False) as tp
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,9 @@ from pathlib import Path
 CASTLE_DIR = Path(os.environ.get("CASTLE_DIR", Path(__file__).resolve().parent.parent / "data" / "castle"))
 # CASTLE v1.3, the commit scripts/fetch.sh checks out.
 PINNED_COMMIT = "0f1105172d7b7d1daec336f1803f3a2aec7bac5b"
+# The set harness.juliet writes, by the checksum of its JSON file.
+JULIET_NAME = "Juliet-1.3.1-single"
+JULIET_SHA256 = "6299d9a1d44a98daa77cff93a550ebd5a40559a8bdfbf704e93d9ab1162d3d15"
 
 SCORING = {"tp": 5, "tn": 2, "fp": -1, "fn": 0}
 TOPLIST_BONUS = 5
@@ -33,17 +37,24 @@ JSON_BLOCK = re.compile(r"```json(?P<json>[\s\S]*)```")
 # CWE-401 (memory leak) is excluded because detect_leaks=0; the other 12
 # non-sanitizer CWEs are logic, injection, crypto, race, or resource issues.
 SANITIZER_CWES: frozenset[int] = frozenset({125, 134, 190, 369, 415, 416, 476, 617, 674, 761, 787, 822})
+# The others that the Juliet set adds: overflows, wrong frees, and sign errors that end in an oversized copy.
+JULIET_SANITIZER_CWES: frozenset[int] = frozenset({121, 122, 124, 126, 127, 191, 194, 195, 590, 680})
 
 
 def is_sanitizer_cwe(cwe: int) -> bool:
-    return cwe in SANITIZER_CWES
+    return cwe in SANITIZER_CWES or cwe in JULIET_SANITIZER_CWES
 
 
 def require_pinned() -> None:
     """Stops when the dataset clone is on another commit or was edited: versions
-    change some programs under the same IDs. A copy without .git
-    (harness.mutate) passes."""
+    change some programs under the same IDs. The Juliet set is checked by its
+    checksum. Another copy without .git (harness.mutate) passes."""
     if not (CASTLE_DIR / ".git").exists():
+        path = dataset_path()
+        if path.is_file():
+            data = path.read_bytes()
+            if json.loads(data).get("dataset") == JULIET_NAME and hashlib.sha256(data).hexdigest() != JULIET_SHA256:
+                raise SystemExit(f"{path} is not the pinned Juliet set: run python -m harness.juliet")
         return
     done = subprocess.run(["git", "-C", str(CASTLE_DIR), "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=False, timeout=10)
@@ -57,8 +68,12 @@ def require_pinned() -> None:
         raise SystemExit(f"{CASTLE_DIR} has modified files: restore them with git")
 
 
+def dataset_path() -> Path:
+    return CASTLE_DIR / "datasets" / "CASTLE-C250.json"
+
+
 def load() -> dict:
-    with open(CASTLE_DIR / "datasets" / "CASTLE-C250.json", encoding="utf-8") as f:
+    with open(dataset_path(), encoding="utf-8") as f:
         return json.load(f)
 
 
