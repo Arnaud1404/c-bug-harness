@@ -57,7 +57,7 @@ Out of scope: real-world code bases, fixing bugs, training a model, and paid clo
 
 ## Results
 
-On the 225 programs kept out of the pilot, one pass at temperature 0. The primary result, fixed before the runs, is the precision gap between the harness and the model alone on the 108 programs of the 12 sanitizer-observable CWEs: 0.52 to 0.86, so +0.34 with a 95% interval of +0.16 to +0.49, for the same recall (0.66).
+On the 225 programs kept out of the pilot, one pass at temperature 0, except the vote (three passes at temperature 1). The primary result, fixed before the runs, is the precision gap between the harness and the model alone on the 108 programs of the 12 sanitizer-observable CWEs: 0.52 to 0.86, so +0.34 with a 95% interval of +0.16 to +0.49, for the same recall (0.66).
 
 | All 225 programs | TP | FP | Precision | Recall | F1 | Tokens per bug found |
 |---|---|---|---|---|---|---|
@@ -66,11 +66,13 @@ On the 225 programs kept out of the pilot, one pass at temperature 0. The primar
 | Model plus warnings | 85 | 103 | 0.45 | 0.63 | 0.53 | 5,131 |
 | Harness | 59 | 18 | 0.77 | 0.44 | 0.56 | 25,538 |
 | Single agent, same tools and rules (`solo`) | 85 | 80 | 0.52 | 0.63 | 0.57 | 21,610 |
+| Vote over three passes of model plus warnings (`vote`) | 74 | 45 | 0.62 | 0.55 | 0.58 | 17,759 |
 | Harness with Qwen4 as checker (`checker-replay`) | 66 | 8 | 0.89 | 0.49 | 0.63 | 22,216 |
 
 - Separate roles make the harness more precise than one agent (+0.25, interval +0.15 to +0.34), but it finds fewer bugs, and the F1 gap stays open (-0.01, interval -0.11 to +0.08).
 - Triage brings most of the primary gain. With Gemma as checker, 17 of the 31 bugs it drops were real.
-- The three-pass vote ran on the pilot only.
+- On the sanitizer-observable CWEs, the vote reaches 0.83 precision and 0.68 recall without tools or roles. The gap with the harness is open (+0.03, interval -0.06 to +0.13), so the primary gain cannot be credited to the harness itself.
+- On all CWEs, the harness is more precise than the vote (+0.14, interval +0.04 to +0.25) but finds fewer bugs (59 against 74), and the F1 gap is open.
 
 ## Safety
 
@@ -119,7 +121,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 - Tested: `tests/` (114 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, and mutation. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
-- The 225 held-out programs ran on `protocol-v4-freeze` (`0435e28`): analysers, `llm`, `llm-warnings`, `harness`, `solo`, `checker-replay` and `sanitizer-rule`, one pass each. `vote` ran on the pilot only.
+- The 225 held-out programs ran on `protocol-v4-freeze` (`0435e28`): analysers, `llm`, `llm-warnings`, `harness`, `solo`, `checker-replay` and `sanitizer-rule`, one pass each. The three passes of `vote` ran last, after the other results were known, on `36e1196`, with the code and prompts of the freeze.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`, with its deviations at the end.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - 250 small single-file programs do not give a detection rate on real code, and the results hold only for the tested model at this quantisation.
