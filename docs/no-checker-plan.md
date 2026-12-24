@@ -1,0 +1,160 @@
+# Plan: the harness without its checker, on new programs
+
+Written on 24 December 2026, before any code of the condition and before any model run on these programs. The dataset, the order of the comparisons and the sample size were chosen by Arnaud Gomes the same day. A later change goes in a dated section at the end, with its reason.
+
+## Question
+
+The report ends on an analysis made after the results: stopped after the verifier, the harness has almost the same F1 (0.62) as with Qwen4 as checker (0.63), with more false positives. All 250 CASTLE programs have been used, so this needs other programs. The vote is the baseline that a harness should beat.
+
+What the published records give on the 225 held-out CASTLE programs, computed after the fact:
+
+| Condition | TP | FP | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| N: harness without checker | 76 | 33 | 0.70 | 0.56 | 0.62 |
+| C: full harness, Gemma as checker | 59 | 18 | 0.77 | 0.44 | 0.56 |
+| E: vote over three passes with warnings | 74 | 45 | 0.62 | 0.55 | 0.58 |
+
+- N minus C on F1: +0.07 (interval 0.00 to +0.15). On precision: -0.07 (-0.12 to -0.01).
+- N minus E on F1: +0.04 (-0.04 to +0.13).
+- The gain over C comes mostly from the CWEs that sanitizers cannot observe (+0.14, against +0.03 on the others). The new test therefore keeps both kinds.
+
+## Conditions
+
+- **C**: `harness --no-report`, temperature 0, with the agents, prompts, limits, model and server of `protocol-v4-freeze`.
+- **N**: computed from the records of C, without a model call. It keeps every triage bug that the verifier did not refute, or answer unreadably, in round 1. Round 2 is left out because the checker asks for it, so N is not the `verifier` stage of the records (they differ on 1 of the 225 programs).
+- **E**: `vote` over three new passes of `llm-warnings` at default sampling, rule unchanged.
+- C, N and E read the same analyser findings. The checker replay with Qwen4 is not part of this test.
+
+## Dataset: Juliet C/C++ 1.3.1
+
+| Fact | Value | Read in |
+|---|---|---|
+| Source | [NIST SARD test suite 116](https://samate.nist.gov/SARD/test-suites/116), 11 August 2022, 671 MB | suite page |
+| Pin | SHA-256 `331b288f17ea95076d76e7bcc1d0e307f9e78241b16e744340213c8e2986919a`, checked on the download | suite page, archive |
+| Size | 64,099 C and C++ cases, each with a bad and a good version in one file | suite page, archive |
+| Licence | public domain. The statement is on the page of [version 1.3](https://samate.nist.gov/SARD/test-suites/112), which 1.3.1 corrects in 28 cases | suite pages |
+| Labels | CWE and line in a SARIF manifest per case, from the template that generated the code | archive |
+| Known label errors | 28 cases corrected in 1.3.1, and some CWE-122 cases whose buffer is on the stack | suite page, [Klieber et al.](https://arxiv.org/abs/2607.09979v1) |
+| CWEs of CASTLE | 11 of the 25 usable, and 7 more that CASTLE lists as their parents or children | archive, `CASTLE-C250.json` |
+
+Feasibility was measured on 24 December 2026 with a throwaway converter, in the analyser image, without network. It split 140 cases of 32 CWEs into 140 bad and 140 good programs.
+
+- All 280 build with the flags of the verifier.
+- That converter kept the `rand()` sources (10 of the 140 cases), which the rules below leave out.
+- 63 of the 140 bad programs give a sanitizer report on one of three generic inputs, 60 of them without any input.
+- 138 of the 140 good programs give none. The other 2 are CWE-843, which is left out.
+- On 6 converted programs, the seven analyser runs all finished, in 3 to 12 s per program.
+- Converted programs have 45 to 238 lines, median 68, against 7 to 164 and a median of 29 for CASTLE.
+
+### Contamination
+
+- Juliet 1.3 dates from 2017 and Gemma 4 has a [training cutoff of January 2025](https://ai.google.dev/gemma/docs/core/model_card_4), so the model has probably seen it. The model card does not list its code sources.
+- Renaming is not enough. [Klieber et al.](https://arxiv.org/abs/2607.09979v1) (Section 6) strip comments and telling names, and o4-mini still finds the exact functional variant of 68% of the programs. The smaller gpt-oss-20b does so for 10%.
+- C, N and E use the same model, so this affects all three. It can still shrink a gap by making the programs easy, and it rules out any claim about an absolute detection rate.
+- The same study finds that agreement between runs is enough on Juliet. The vote may therefore be close to its ceiling, which the calibration checks.
+
+### Datasets not used
+
+| Dataset | Pin | Size and licence | Labels | CWEs shared with CASTLE | Compiles alone, sanitizers |
+|---|---|---|---|---|---|
+| NIST C suite v2, [100](https://samate.nist.gov/SARD/test-suites/100) bad and [101](https://samate.nist.gov/SARD/test-suites/101) good | SHA-256 `423f20e8...`, `19b7059d...` on the pages, checked | 102 bad and 102 good, licence stated in some files only | CWE and line. 6 good programs give a sanitizer report | 46 of the 102 bad programs | 187 of 204 build, 71 full pairs. 56 bad programs give a report |
+| [Taxonomy of buffer overflows](https://samate.nist.gov/SARD/test-suites/89) | SHA-256 `79ab9203...` on the page, checked | 1,164 programs, 291 clean, no licence on the page | CWE and line | None directly: overflows only | One file each, not measured |
+| [Toyota ITC](https://github.com/regehr/itc-benchmarks) | commit `7bfb56a` | About 600 marked defects in C, BSD | Line in a comment, type of defect, no CWE | Not mapped | No: one `main` for all files |
+| [FormAI-v2](https://github.com/FormAI-Dataset/FormAI-dataset) | commit `0056a74` | 331,000 programs, MIT | Line, given by ESBMC | Not measured | Yes by its README, sanitizers not measured |
+| [SV-COMP](https://gitlab.com/sosy-lab/benchmarking/sv-benchmarks) | tag `svcomp26`, commit `7efe28d` | Licence per directory | One verdict per property, no line | No CWE | Not measured |
+| [Codeflaws](https://github.com/codeflaws/codeflaws) | commit `aefae75` | 3,902 defects in contest programs, MIT | Buggy and accepted versions, no CWE or line in its README | No CWE | Not measured |
+
+- NIST C suite v2 is hand-written, but 71 pairs show only a very large gap. It is the best second check later.
+- The taxonomy holds one kind of bug, so one cluster for the bootstrap.
+- Toyota ITC puts many defects in each file, so each function would have to be extracted.
+- The labels of FormAI-v2 come from ESBMC, one of the analysers that feed triage and the vote. Its README describes no fixed version of the programs.
+- SV-COMP and Codeflaws would need lines and CWEs added by hand.
+- Contamination: all of these except part of SV-COMP were public before the cutoff of Gemma 4. The tag `svcomp26` is from February 2026, but most of its programs may be older. Nothing was measured on Gemma.
+
+No public set of small C programs that compile alone, with labelled bugs and clean versions, was found after the cutoff of January 2025, apart from CASTLE (March 2025). The search used Gemini on 24 December 2026, so a set may have been missed.
+
+## Programs
+
+- **CWEs (26)**: 78, 134, 190, 253, 369, 401, 415, 416, 476, 617 and 835 are in CASTLE. 121, 122, 124, 126, 127, 400 and 680 are parents or children of a CASTLE CWE. 191, 194, 195, 197, 252, 457, 590 and 690 are new, chosen by hand: conversions, unchecked returns, uninitialised or misused memory. Juliet CWEs about code quality, such as unused variables or constant conditions, are left out.
+- **Eligible cases**: one C file, at least 3 functional variants in the CWE. Left out: Windows and `wchar_t` variants, input from a socket, a file, the environment or `rand()` (the verifier can only give arguments and standard input), and flow variant 12, whose path is random. This leaves 10,492 cases. CWE-680 has 3 variants. Among the other CWEs that CASTLE uses or lists as parents or children, only CWE-666 reaches 3, and its cases all open a socket.
+- **Test set (260)**: 6 bad and 4 good programs per CWE, the 60/40 split of CASTLE, drawn with seed 0. Each program comes from a new functional variant while there are any left, then from another flow variant. No case gives both its versions, except in CWE-835, which has 6 cases in all.
+- **Calibration set (50)**: 1 bad and 1 good program for each CWE except 835, from one functional variant that then leaves the test set.
+- **Conversion**: the other version is deleted from the source and not only disabled by a macro. Comments go, names that contain the CWE, `good`, `bad` or a source and sink code are replaced, strings included, and the few support functions used are copied into the file. The label line follows its statement. A label on a comment, as in some CWE-401 cases, moves to the next line of code.
+- A good version often holds several correct functions, one per way to fix the bug. In the feasibility test, good programs were longer than their bad version in 136 of 140 cases (median 86 lines against 60), which hints at the label and leaves more room for false positives. The converter keeps one of these functions, drawn with seed 0. This step is not tested yet.
+- Two programs with the same converted text cannot both be drawn.
+
+## Primary result
+
+F1 with the CASTLE rule (`castle.judge`), on the 260 programs. 95% percentile bootstrap over the 26 CWEs, 10,000 draws, seed 0 (`harness.stats`). The order is fixed:
+
+1. **N minus C.** Interval above 0: removing the checker improves the F1 of this harness on new programs. Below 0: the checker is worth keeping. Including 0: the question stays open.
+2. **N minus E**, tested only if step 1 is above 0. Interval above 0: the harness without checker beats the vote. Below 0: the vote is better. Including 0: the data do not show that the harness is worth more than three calls.
+
+- If step 1 is not above 0, N minus E is printed without a claim.
+- The fixed order keeps the error rate of the two claims at that of one test.
+- An open interval does not mean that the conditions are equal.
+- Precision and recall are printed next to each F1. A better F1 with more false positives is described as such.
+- The result is reported whatever it is, with no extra pass or program added to close an open interval.
+
+Secondary, without a claim: the same gaps on precision, the CWEs of CASTLE and their relatives against the 8 new ones, the CWEs whose bugs sanitizers can report against the others, each gap without one CWE in turn, line-exact recall, C against E, and calls and tokens per condition.
+
+## What the size allows
+
+Method: that of `scripts/simulate_power.py`, on F1. Simulated programs are drawn from the paired results of N, C and E on the 225 CASTLE programs. In "same in a CWE", each simulated CWE copies one of CASTLE. In "independent", programs come from any CWE. Larger gaps are made by correcting a share of the answers of N. 600 simulations of 26 CWEs with 10 programs, 400 bootstrap draws each.
+
+| True gap with C | True gap with E | Step 1 shown | N minus E shown alone | Both steps shown |
+|---|---|---|---|---|
+| +0.07 (seen on CASTLE) | +0.04 (seen on CASTLE) | 43 to 85% | 17 to 23% | 9 to 20% |
+| +0.10 | +0.08 | 78 to 99% | 36 to 58% | 31 to 57% |
+| +0.14 | +0.11 | 96 to 100% | 66 to 88% | 64 to 88% |
+
+- The first figure is "same in a CWE", the second "independent".
+- Step 1 has a fair chance of an answer. If the gap with the vote is what CASTLE showed, step 2 will probably stay open.
+- Without any true gap, 300 simulations exclude 0 in 6 to 12% of cases and not 5%. The report must repeat this.
+- With 520 programs, a gap of 0.12 with the vote is shown in 76 to 98% of cases, against 66 to 89%, for twice the time.
+- The simulation assumes that Juliet behaves like CASTLE, which the calibration can only check roughly.
+
+## GPU time
+
+From the seconds in the records, for C and the three passes of E. N costs nothing more.
+
+| | Seconds per program | Test (260) | Calibration (50) | Total |
+|---|---|---|---|---|
+| Full clock (C from the v3 pilot, E from its late run) | 32 + 29 | 4.4 h | 0.8 h | 5.3 h |
+| Capped clock (C and one pass of `llm-warnings` from the held-out night) | 44 + 47 | 6.6 h | 1.3 h | 7.9 h |
+
+- The clock is read from the pace of the records: 99 and 118 tokens per second at full clock, 64 and 66 when capped.
+- The capped estimate of E is three times its one capped pass, because the vote itself ran at full clock.
+- Cooling pauses are not included. Longer programs or more triage bugs than on CASTLE would add time: the calibration gives the real pace.
+- The analysers run before, on the CPU: about 15 to 60 minutes for the 310 programs, one at a time.
+
+## Steps
+
+1. Write and test the code below, then tag it. No prompt, limit or rule changes.
+2. Run the analysers, then C and E on the calibration set.
+3. Go on only if all four hold: every program builds, F1 is at most 0.90 for both N and E, fewer than 10% of the answers of each condition are unreadable, and the projected time fits the night. Otherwise stop, record why here, and choose again. Nothing is tuned on the calibration set.
+4. Run C, then the three passes of E, on the 260 programs. Nothing is scored before the last record. A condition without its 260 records is reported as not run.
+5. Read by hand all false positives of N, blind to the program's label, up to 30 drawn with seed 0. The scores do not change.
+
+## To write before the run
+
+- **Converter** from the pinned archive to the JSON format of CASTLE, with its tests: `main` and support code, label lines, no telling word left, the draw, and IDs that cannot match a CASTLE ID in `runs/raw/`.
+- **Prompt**: the converted set carries the `prompt` field of CASTLE unchanged, because `llm-warnings` reads it.
+- **Pin**: the archive checksum in the fetch script, and a checksum of the converted set that `castle.require_pinned` verifies. Today it accepts any directory without `.git`.
+- **CWE relations**: 15 of the 26 CWEs are not in the `cwes` table of CASTLE, and `castle.judge` fails without them. Their parents and children come from one pinned MITRE release, by the rule of CASTLE, and are fixed before the calibration.
+- **Sanitizer-observable CWEs**: a list for the new CWEs, for the secondary split only.
+- **Selection**: `--pilot` and `--exclude-pilot` pick one program per CWE by the CASTLE rule. The runs, scores and statistics need the calibration and test sets above.
+- **`no-checker`** in `harness/controls.py` and `harness/run.py`, on the model of `sanitizer-rule`, with a test on a bug refuted in round 2.
+- **Power script**: the simulation above, committed with the code.
+
+`harness.stats --compare` already prints the F1 and precision gaps with their intervals.
+
+## Limits known in advance
+
+- The 26 CWEs are not fully independent: 5 are buffer errors and 6 are integer errors. The interval may be too narrow.
+- Juliet programs come from templates. A result there says little about real C code.
+- 60 of 63 observable bugs crash without any input, so the verifier has less to do than on CASTLE. This may favour N and C over E.
+- Some analysers may have been tuned on Juliet. All three conditions read their findings, so this helps them all.
+- N and C share their triage and first verifier pass. Their gap measures the checker and its retry, not two independent runs.
+- C runs once, at temperature 0. The interval covers the choice of CWEs, not the variation between runs.
+- CASTLE accepts a finding on the right line or with a related CWE. The CWEs of Juliet are often close to each other, so a finding on the wrong line may count.
