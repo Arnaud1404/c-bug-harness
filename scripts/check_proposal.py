@@ -25,6 +25,8 @@ FACTS = [
     ("après 90 secondes", "harness/tools.py", "timeout -k 2 90 "),
     ("256 processus", "harness/docker.py", '"--pids-limit", "256"'),
     ("b13642", "scripts/serve.sh", "server-cuda-b13642"),
+    ("b13638", "scripts/serve-qwen4.sh", "llama.cpp b13638"),
+    ("UD-IQ4\\_XS", "models.lock", "UD-IQ4_XS"),
     ("1024 tokens", "scripts/serve.sh", "REASONING_BUDGET:-1024"),
     ("Q4\\_0", "models.lock", "gemma-4-E4B-it-Q4_0.gguf"),
     ("\\texttt{0f11051}", "scripts/fetch.sh", "0f11051"),
