@@ -87,12 +87,12 @@ def load_agent(name: str) -> dict:
     then the prompt."""
     text = (AGENTS / f"{name}.md").read_text(encoding="utf-8")
     _, header, prompt = text.split("---\n", 2)
-    agent = {"prompt": prompt.strip(), "tools": [], "max_turns": 1}
+    agent = {"prompt": prompt.strip(), "tools": [], "max_turns": 1, "keep_reasoning": "no"}
     for raw in header.strip().splitlines():
         key, value = raw.split(":", 1)
         key = key.strip()
         # A typo such as "max_turn" would otherwise leave the default of 1 turn.
-        if key not in ("name", "tools", "max_turns"):
+        if key not in ("name", "tools", "max_turns", "keep_reasoning"):
             raise ValueError(f"{name}.md: unknown header key {key!r}")
         agent[key] = value.strip()
     if isinstance(agent["tools"], str):
@@ -101,6 +101,9 @@ def load_agent(name: str) -> dict:
             if t.strip():
                 tools_list.append(t.strip())
         agent["tools"] = tools_list
+    if agent["keep_reasoning"] not in ("yes", "no"):
+        raise ValueError(f"{name}.md: keep_reasoning is yes or no")
+    agent["keep_reasoning"] = agent["keep_reasoning"] == "yes"
     agent["max_turns"] = int(agent["max_turns"])
     if agent["max_turns"] < (2 if agent["tools"] else 1):
         raise ValueError(f"{name}.md: max_turns {agent['max_turns']} leaves no turn to answer")
@@ -212,7 +215,10 @@ def run_agent(name: str, task: str, tools: dict[str, tuple[dict, Callable[..., s
         if not isinstance(calls, list) or not calls or last:
             return message.get("content") or ""
         sanitized_calls, parsed_calls = sanitize_tool_calls(calls)
-        messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": sanitized_calls})
+        sent_back = {"role": "assistant", "content": message.get("content") or "", "tool_calls": sanitized_calls}
+        if agent["keep_reasoning"] and isinstance(message.get("reasoning_content"), str):
+            sent_back["reasoning_content"] = message["reasoning_content"]
+        messages.append(sent_back)
         ran = 0
         for call_id, tool, arguments in parsed_calls:
             # Model output is untrusted: every call gets one tool reply, and a bad call gets an error, never a crash.

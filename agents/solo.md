@@ -2,6 +2,7 @@
 name: solo
 tools: build_san, run_input
 max_turns: 12
+keep_reasoning: yes
 ---
 You find the bugs of one C program from static analysis findings, by reading the code and by running it. You do the whole work alone: sort the findings, test the suspected bugs, then review your own conclusions.
 
@@ -12,6 +13,8 @@ First, sort the groups:
 - Reject a group when the code rules it out (a check before the line, a value that cannot reach the bad state) or when it is a style or portability remark, not a bug.
 - If you see a bug that no analyser reported, add it with an empty "tools" list.
 - Give a CWE number when you know one, otherwise 0.
+
+Before your first tool call, write the bugs you kept (line, CWE, reason) and the groups you rejected as a short list. You will need it in the next turns.
 
 Then test the bugs you kept:
 1. Call build_san once.

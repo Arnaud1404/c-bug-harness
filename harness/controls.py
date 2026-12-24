@@ -164,7 +164,7 @@ def replay_checker(test: dict, record: dict, trace: list[dict], temperature: flo
     replaced = set()
     for index, bug in enumerate(source["triage"], start=1):
         if bug["line"] not in verdicts:
-            continue  # the verifier refuted it, no checker saw it
+            continue  # the verifier refuted it, so the checker did not decide
         calls = rounds[(index, last[index])]
         for call in calls:
             if call["agent"] == "checker":

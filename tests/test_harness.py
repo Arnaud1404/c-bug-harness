@@ -43,7 +43,7 @@ def test_agent_header(name):
 
 
 @pytest.mark.parametrize("header", ["name: x\nmax_turn: 6", "name: x\ntools: build_san\nmax_turns: 1",
-                                    "name: x\nmax_turns: 0"])
+                                    "name: x\nmax_turns: 0", "name: x\nkeep_reasoning: true"])
 def test_load_agent_refuses_a_header_the_loop_would_misread(monkeypatch, tmp_path, header):
     (tmp_path / "x.md").write_text(f"---\n{header}\n---\nprompt", encoding="utf-8")
     monkeypatch.setattr(loop, "AGENTS", tmp_path)
@@ -1049,6 +1049,20 @@ def test_solo_keeps_one_conversation_and_checks_its_bugs_like_triage(server, mon
     for item in saved["stages"]["rejected"]:
         rejected.append((item["stage"], item["line"]))
     assert rejected == [("solo", 2), ("solo", 3), ("harness", 7), ("harness", 40)]
+
+
+def test_only_solo_gets_its_own_reasoning_back(server):
+    # The verifier starts from the bug triage hands over; solo has only its own conversation to remember its triage.
+    build = {"id": "1", "type": "function", "function": {"name": "build_san", "arguments": "{}"}}
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, lambda args, stdin: "exit 0")}
+    for name, expected in (("solo", "keep line 7"), ("verifier", None)):
+        server.seen.clear()
+        server.replies = [reply("line 7, CWE 125", calls=[build], reasoning="keep line 7"), reply("done")]
+        assert loop.run_agent(name, "task", tools, []) == "done"
+        sent_back = server.seen[1]["messages"][2]
+        assert sent_back["content"] == "line 7, CWE 125"
+        assert sent_back.get("reasoning_content") == expected
 
 
 def test_an_unreadable_solo_answer_counts_as_one_invalid_call(monkeypatch, tmp_path):
