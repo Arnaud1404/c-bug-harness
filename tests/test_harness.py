@@ -229,6 +229,30 @@ def test_pilot_picks_one_program_per_cwe_with_clean_ones():
     assert vuln_count == 3 and clean_count == 2
 
 
+def test_interrupted_write_leaves_no_record(monkeypatch, tmp_path):
+    out = tmp_path / "1-1.json"
+
+    def power_cut(_descriptor):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(run.os, "fsync", power_cut)
+        with pytest.raises(KeyboardInterrupt):
+            run.save_record(out, {"id": "1-1"})
+    assert not out.exists()
+    run.save_record(out, {"id": "1-1"})
+    assert json.loads(out.read_text(encoding="utf-8")) == {"id": "1-1"}
+    assert list(tmp_path.glob("*.json")) == [out]
+
+
+def test_program_starts_without_the_files_of_an_interrupted_run(tmp_path):
+    work = tmp_path / "1-1"
+    work.mkdir()
+    (work / "left-over.txt").write_text("x", encoding="utf-8")
+    assert not run.fresh_dir(work).exists()
+    assert run.fresh_dir(work) == work
+
+
 def test_held_out_is_the_rest_of_the_pilot():
     tests = []
     for cwe in range(1, 6):

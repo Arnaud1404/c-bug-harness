@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -249,6 +250,24 @@ def union(findings: list[dict]) -> list[dict]:
     return list(by_line.values())
 
 
+def save_record(out: Path, record: dict) -> None:
+    """Writes a record in one step: an existing file is skipped on the next
+    run, so a power cut must not leave half of one."""
+    partial = out.with_suffix(".partial")
+    with partial.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, indent=1))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(partial, out)
+
+
+def fresh_dir(path: Path) -> Path:
+    """The path without the files of an interrupted run of the same program."""
+    if path.exists():
+        shutil.rmtree(path)
+    return path
+
+
 def server_failure(trace: list[dict]) -> str:
     """The first HTTP 5xx of a trace. A 4xx, such as a prompt over the context
     size, would come back on every run and stays a result."""
@@ -395,8 +414,8 @@ def main() -> int:
         else:
             try:
                 if args.condition == "solo":
-                    stages = run_solo(test, found, RUNS / "work" / "solo" / label / test["id"], record["trace"],
-                                      temperature=args.temperature)
+                    stages = run_solo(test, found, fresh_dir(RUNS / "work" / "solo" / label / test["id"]),
+                                      record["trace"], temperature=args.temperature)
                 elif args.condition == "sanitizer-rule":
                     source = sources[test["id"]][0]
                     record["model"] = source["model"]
@@ -405,7 +424,7 @@ def main() -> int:
                 elif args.condition == "checker-replay":
                     stages = controls.replay_checker(test, sources[test["id"]][0], record["trace"], args.temperature)
                 else:
-                    stages = run_program(test, found, RUNS / "work" / label / test["id"], record["trace"],
+                    stages = run_program(test, found, fresh_dir(RUNS / "work" / label / test["id"]), record["trace"],
                                          write_report=not args.no_report, temperature=args.temperature)
             except docker.DockerError as exc:
                 print(f"{test['id']}: not written, {exc}", file=sys.stderr, flush=True)
@@ -431,7 +450,7 @@ def main() -> int:
             for source in sources[test["id"]]:
                 seconds += source["seconds"] - model_seconds(source["trace"])
             record["seconds"] = round(seconds, 2)
-        out.write_text(json.dumps(record, indent=1), encoding="utf-8")
+        save_record(out, record)
         tokens = 0
         for r in record["trace"]:
             tokens += r["prompt_tokens"] + r["completion_tokens"]
