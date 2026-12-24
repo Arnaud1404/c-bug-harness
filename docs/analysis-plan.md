@@ -126,3 +126,25 @@ Result, written after the run (12:18 to 14:07, commit `36e1196`, 225 records per
 | C minus E | sanitizer-observable | +0.03 (-0.06 to +0.13) | 0.00 (-0.12 to +0.13) |
 | E minus A | all | +0.10 (-0.02 to +0.22) | +0.02 (-0.07 to +0.11) |
 | E minus A | sanitizer-observable | +0.31 (+0.16 to +0.45) | +0.16 (+0.04 to +0.28) |
+
+## Second reading of the false positives, 24 December 2026
+
+Written after all the results. No score changes.
+
+- Scope: all 220 false positives of A, C, D and E on the 225 programs, recounted with `castle.judge` (77, 18, 80 and 45). The first reading covered 48 of them.
+- Method: `scripts/second_reading.py` shuffles the programs with a fixed seed and hides the program id, the label, the severity, the votes and the condition. Each finding was first read as real or not, then compared with the label. The verdicts were committed before the conditions were opened.
+- Not independent: Claude did both readings. Before the second one it had seen the category totals of the first, and three of its examples: the request `3000000000`, `accept` without `bind`, and the `getenv` finding of D. The program ids were masked.
+- Blinding is partial: the message of 16 false positives of D cites a sanitizer, an analyser or a confirmation, and no message of A, C or E does. Two programs also carry their CASTLE number in a comment.
+
+| Finding read as | A (77) | C (18) | D (80) | E (45) |
+|---|---|---|---|---|
+| real defect that CASTLE does not label | 13 | 4 | 2 | 3 |
+| labelled bug, on another line | 9 | 4 | 2 | 6 |
+| not a defect of the program | 55 | 10 | 76 | 36 |
+
+- Agreement: the same category for the 48 findings read twice (18 of C, 15 of A, 15 of D), so there is no disagreement to list. With one reader, this shows that the rules are stable, not that they are right.
+- The sample of D held none of its 4 real findings (327-3, 770-5, 822-5, 822-6).
+- Debatable: 6 findings on key files that are too short (4 on 327-8 and 1 on 798-9 for A, 1 on 327-10 for C) are read as real. The program does read uninitialised bytes after the string, but they stay inside the buffer. Read the other way, A has 17 real findings and C 7.
+- Debatable too: 327-3 (D) is read as real because `ciphertext` overflows by one byte from 1,017 characters on, although the message calls its size sufficient. For 822-10 (A), a silent client blocks the server, which can also be seen as a design limit.
+- Reproduced in the analyser image without network, among others: a file named `x;id` runs `id` in 22-9, and one request holds the server of 617-7 for 5 s.
+- `docs/second-reading.tsv` holds each verdict with its reason. `python scripts/second_reading.py table` and `agreement` print the figures above.
