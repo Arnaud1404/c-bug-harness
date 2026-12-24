@@ -268,7 +268,8 @@ def run_program(test: dict, findings: list[dict], workdir: Path, trace: list[dic
 def run_solo(test: dict, findings: list[dict], workdir: Path, trace: list[dict],
              temperature: float | None = None) -> dict:
     """One agent for triage, runs and review, in one conversation and one
-    workspace. Its bugs pass the same line checks as those of triage."""
+    workspace. Its bugs pass the same line checks as those of triage, then need
+    an "accept" like those of the checker."""
     workdir.mkdir(parents=True, exist_ok=True)
     (workdir / SOURCE).write_text(test["code"], encoding="utf-8", newline="\n")
     stages: dict = {"bugs": [], "rejected": [], "invalid_calls": 0}
@@ -287,6 +288,15 @@ def run_solo(test: dict, findings: list[dict], workdir: Path, trace: list[dict],
             continue
         bug = clean_bug(raw_bug)
         bug["verdict"] = raw_bug["verdict"] if raw_bug.get("verdict") in VERDICTS else ""
+        bug["decision"] = clean_reason(raw_bug.get("decision"))
         bugs.append(bug)
-    stages["bugs"] = keep_bugs(bugs, test["code"], stages)
+    for bug in keep_bugs(bugs, test["code"], stages):
+        if bug["decision"] == "accept":
+            stages["bugs"].append(bug)
+            continue
+        known = bug["decision"] == "reject"
+        if not known:
+            stages["invalid_calls"] += 1
+        stages["rejected"].append({"stage": "solo", "line": bug["line"], "cwe": bug["cwe"], "tools": bug["tools"],
+                                   "reason": bug["reason"] if known else NO_ANSWER})
     return stages

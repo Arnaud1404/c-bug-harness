@@ -1066,8 +1066,9 @@ def test_solo_keeps_one_conversation_and_checks_its_bugs_like_triage(server, mon
     monkeypatch.setattr(run, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: (0, "built"))
     monkeypatch.setattr(sys, "argv", ["run", "solo", "--label", "demo", "--temperature", "0"])
-    answer = {"bugs": [{"line": 7, "cwe": 125, "tools": ["cppcheck"], "verdict": "confirmed", "reason": "i <= 5"},
-                       {"line": 7, "cwe": 787, "verdict": "not_triggered"},
+    answer = {"bugs": [{"line": 7, "cwe": 125, "tools": ["cppcheck"], "verdict": "confirmed", "reason": "i <= 5",
+                        "decision": "accept"},
+                       {"line": 7, "cwe": 787, "verdict": "not_triggered", "decision": "accept"},
                        {"line": 40, "cwe": 125, "verdict": ["confirmed"]},
                        {"line": 3, "cwe": 476, "verdict": "refuted", "reason": "checked above"}],
               "rejected": [{"line": 2, "tools": ["flawfinder"], "reason": "literal format"}]}
@@ -1085,6 +1086,28 @@ def test_solo_keeps_one_conversation_and_checks_its_bugs_like_triage(server, mon
     for item in saved["stages"]["rejected"]:
         rejected.append((item["stage"], item["line"]))
     assert rejected == [("solo", 2), ("solo", 3), ("harness", 7), ("harness", 40)]
+
+
+def test_solo_keeps_only_the_bugs_it_accepts(monkeypatch, tmp_path):
+    # The checker's rule: any other decision drops the bug, and an unknown one is an invalid answer too.
+    bugs = [{"line": 1, "cwe": 125, "reason": "real", "decision": "accept"},
+            {"line": 2, "cwe": 120, "reason": "33 bytes are enough", "decision": "reject"},
+            {"line": 3, "cwe": 120, "reason": "maybe"},
+            {"line": 4, "cwe": 120, "reason": "maybe", "decision": ["accept"]}]
+    monkeypatch.setattr(pipeline, "run_agent",
+                        lambda *args, **kwargs: json.dumps({"bugs": bugs, "rejected": []}))
+    test = {"name": "t.c", "code": TEN_LINES, "compile": "gcc t.c -o t"}
+    stages = pipeline.run_solo(test, [], tmp_path, [])
+    kept = []
+    for bug in stages["bugs"]:
+        kept.append(bug["line"])
+    assert kept == [1]
+    reasons = []
+    for item in stages["rejected"]:
+        reasons.append((item["stage"], item["line"], item["reason"]))
+    assert reasons == [("solo", 2, "33 bytes are enough"), ("solo", 3, pipeline.NO_ANSWER),
+                       ("solo", 4, pipeline.NO_ANSWER)]
+    assert stages["invalid_calls"] == 2
 
 
 def test_only_solo_gets_its_own_reasoning_back(server):

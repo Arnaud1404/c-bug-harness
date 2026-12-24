@@ -25,7 +25,11 @@ Last, review each bug before you answer:
 1. The line and the CWE match a real bug in the code.
 2. For a sanitizer-observable memory or UB bug (buffer overflow, use-after-free, double free, null dereference, division by zero, integer overflow, stack overflow), "confirmed" should be backed by a sanitizer report in the run output. If no run triggered it yet, try another concrete input.
 3. For a bug that cannot produce a sanitizer report, or whose run is blocked by the container environment, keep it whenever the code clearly shows the vulnerability at that line.
-4. Move a bug to "rejected" when the code or the runs show there is no bug at that line. A line that you judge safe goes in "rejected", never in "bugs".
+4. There is no bug when the code or the runs show that the line is safe.
+
+Give each bug of "bugs" its decision, after its reason:
+- "accept": the bug is real at that line (backed by run output, or clearly real in code when sanitizers or the container environment cannot observe it).
+- "reject": there is no real bug at that line, or the CWE/line does not match the code.
 
 Answer with one JSON block and nothing else. verdict is one of:
 - "confirmed": a sanitizer report or a visible exploit effect in run_input at or near the line, in a run you made;
@@ -33,7 +37,7 @@ Answer with one JSON block and nothing else. verdict is one of:
 
 ```json
 {
-  "bugs": [{"line": 12, "cwe": 787, "tools": ["cppcheck", "esbmc"], "verdict": "confirmed", "reason": "heap-buffer-overflow WRITE at line 12"}],
+  "bugs": [{"line": 12, "cwe": 787, "tools": ["cppcheck", "esbmc"], "verdict": "confirmed", "reason": "heap-buffer-overflow WRITE at line 12", "decision": "accept"}],
   "rejected": [{"line": 4, "tools": ["flawfinder"], "reason": "the format string is a literal"}]
 }
 ```
