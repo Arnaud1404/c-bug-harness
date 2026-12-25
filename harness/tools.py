@@ -73,14 +73,16 @@ def make_tools(workdir: Path, test: dict) -> dict[str, tuple[dict, Callable[...,
             return "error: args must be a list of strings"
         if not (workdir / BINARY).exists():
             return "error: no build, call build_san first"
-        (workdir / "stdin.txt").write_text(str(stdin), encoding="utf-8", newline="\n")
         # The arguments reach "$@" as separate argv entries, never through a shell parse.
-        script = (f'cd /work && ASAN_OPTIONS="{ASAN_OPTIONS}" UBSAN_OPTIONS="{UBSAN_OPTIONS}" '
+        # The input reaches the container through a pipe, never through a path that the program could
+        # have turned into a link to a host file. The copy keeps it a seekable file for the program.
+        # No exec before timeout: the shell reports a program killed by a signal as exit 128+N.
+        script = (f'cd /work && cat > stdin.txt && ASAN_OPTIONS="{ASAN_OPTIONS}" UBSAN_OPTIONS="{UBSAN_OPTIONS}" '
                   f'timeout -k 2 {RUN_TIMEOUT} ./{BINARY} "$@" < stdin.txt')
         argv = ["sh", "-c", script, "_"]
         for arg in args:
             argv.append(str(arg))
-        code, out = docker.capture(workdir, argv, timeout=RUN_TIMEOUT + 30)
+        code, out = docker.capture(workdir, argv, timeout=RUN_TIMEOUT + 30, stdin=str(stdin).encode("utf-8"))
         return f"exit {code}\n{out}"
 
     return {"build_san": (BUILD_SPEC, build_san), "run_input": (RUN_SPEC, run_input)}

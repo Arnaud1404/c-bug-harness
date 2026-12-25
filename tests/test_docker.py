@@ -10,6 +10,7 @@ import tracemalloc
 import pytest
 
 from harness import docker
+from harness.tools import make_tools
 
 
 def container_runs(monkeypatch, script: str) -> list[list[str]]:
@@ -89,3 +90,26 @@ def test_only_a_docker_message_makes_a_docker_failure(monkeypatch, tmp_path):
     monkeypatch.undo()
     container_runs(monkeypatch, "import sys\nsys.stderr.write('usage: program FILE')\nsys.exit(125)")
     assert docker.capture(tmp_path, ["./program"], timeout=60) == (125, "usage: program FILE")
+
+
+def test_standard_input_goes_through_a_pipe(monkeypatch, tmp_path):
+    (tmp_path / "program").write_text("", encoding="utf-8")
+    # A tested program could have made this a link to any file of the host.
+    (tmp_path / "stdin.txt").write_text("host file", encoding="utf-8")
+    seen = container_runs(monkeypatch, "import sys\nprint(ascii(sys.stdin.buffer.read()))")
+    run_input = make_tools(tmp_path, {"name": "p.c", "compile": "gcc p.c -o p"})["run_input"][1]
+    assert run_input([], "line1\nline2\r\n\x00é") == "exit 0\n" + ascii("line1\nline2\r\n\x00é".encode()) + "\n"
+    assert (tmp_path / "stdin.txt").read_text(encoding="utf-8") == "host file"
+    assert "-i" in seen[0]
+    assert "cat > stdin.txt && " in seen[0][-2]
+    assert "exec " not in seen[0][-2]  # as process 1, timeout would turn exit 134 into exit 6
+    with pytest.raises(UnicodeEncodeError):  # the loop turns it into an error reply
+        run_input([], "\ud800")
+    assert len(seen) == 1
+
+
+def test_a_process_that_never_reads_its_input_ends(monkeypatch, tmp_path):
+    container_runs(monkeypatch, "import sys\nsys.exit(4)")
+    assert docker.capture(tmp_path, ["true"], timeout=60, stdin=b"x" * 5_000_000) == (4, "")
+    container_runs(monkeypatch, "import time\ntime.sleep(60)")
+    assert docker.capture(tmp_path, ["true"], timeout=1, stdin=b"x" * 5_000_000)[0] == 124

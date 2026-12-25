@@ -201,7 +201,7 @@ def test_only_model_tool_containers_get_the_memory_and_process_cap(monkeypatch, 
 
 def test_build_and_run_stop_inside_the_container(monkeypatch, tmp_path):
     scripts = []
-    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: scripts.append(argv[2]) or (0, ""))
+    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout, **kwargs: scripts.append(argv[2]) or (0, ""))
     (tmp_path / "program").write_text("", encoding="utf-8")
     tools = make_tools(tmp_path, {"name": "CASTLE-22-7.c", "compile": "gcc CASTLE-22-7.c -o CASTLE-22-7 -lpthread"})
     tools["build_san"][1]()
@@ -211,7 +211,6 @@ def test_build_and_run_stop_inside_the_container(monkeypatch, tmp_path):
     assert "timeout -k 2 10 ./program " in scripts[1]
     for script in scripts:
         assert "CASTLE-22-7" not in script
-    assert (tmp_path / "stdin.txt").read_bytes() == b"line1\nline2"
 
 
 def test_pilot_picks_one_program_per_cwe_with_clean_ones():
@@ -779,7 +778,7 @@ def test_pipeline_anonymizes_filename_except_for_writer(monkeypatch, tmp_path):
 
 def test_anonymize_compile_does_not_corrupt_flags_with_short_stem(monkeypatch, tmp_path):
     scripts = []
-    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout: scripts.append(argv[2]) or (0, ""))
+    monkeypatch.setattr(docker, "capture", lambda workdir, argv, timeout, **kwargs: scripts.append(argv[2]) or (0, ""))
     tools = make_tools(tmp_path, {"name": "t.c", "compile": "gcc t.c -o t -lpthread"})
     tools["build_san"][1]()
     assert "gcc program.c -o program -lpthread" in scripts[0]

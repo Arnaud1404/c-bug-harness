@@ -9,7 +9,7 @@ import re
 import subprocess
 import threading
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 IMAGE = os.environ.get("ANALYZERS_IMAGE", "c-bug-harness-analyzers")
 REPO = Path(__file__).resolve().parent.parent
@@ -53,16 +53,29 @@ def read_ends(stream: TextIO, kept: list[str]) -> None:
     kept.append(head + tail)
 
 
-def capture(workdir: Path, argv: list[str], timeout: int) -> tuple[int, str]:
+def feed(pipe: BinaryIO, data: bytes) -> None:
+    try:
+        with pipe:
+            pipe.write(data)
+    except OSError:
+        pass  # the container ended without reading it all
+
+
+def capture(workdir: Path, argv: list[str], timeout: int, stdin: bytes | None = None) -> tuple[int, str]:
     """Exit code and merged output, cut to 4000 characters for the model."""
+    limits = TOOL_LIMITS if stdin is None else [*TOOL_LIMITS, "-i"]
     stdout: list[str] = []
     stderr: list[str] = []
     timed_out = False
-    with subprocess.Popen(command(workdir, argv, TOOL_LIMITS, mount_repo=False), stdin=subprocess.DEVNULL,
+    with subprocess.Popen(command(workdir, argv, limits, mount_repo=False),
+                          stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
         # One thread per pipe: a full pipe nobody reads would block the program.
         threads = [threading.Thread(target=read_ends, args=(proc.stdout, stdout)),
                    threading.Thread(target=read_ends, args=(proc.stderr, stderr))]
+        if stdin is not None:
+            # The bytes as given: the text layer would write \r\n on Windows.
+            threads.append(threading.Thread(target=feed, args=(proc.stdin.buffer, stdin)))
         for thread in threads:
             thread.start()
         try:
