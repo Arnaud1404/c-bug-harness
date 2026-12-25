@@ -32,7 +32,7 @@ flowchart TB
     linkStyle default stroke:#8c8c8c,stroke-width:1.5px,color:#000000
 ```
 
-The verifier's tools run in a container with no network, 2 GB of memory and 256 processes. Every agent can reject a bug, and the run keeps the stage and the reason.
+The verifier's tools run in a container with no network, no capabilities, 2 GB of memory, 256 processes and capped disk space. Every agent can reject a bug, and the run keeps the stage and the reason.
 
 ## What is measured
 
@@ -78,6 +78,8 @@ On the 225 programs kept out of the pilot, one pass at temperature 0, except the
 ## Safety
 
 The model never runs anything itself. `harness/loop.py` runs every tool in a container with no network and sends the real output back. The loop enforces its rules in code: at most 3 tool calls per turn, no rerun of a call that already gave real output, an error reply for a malformed call, and a 2 GB memory and 256-process cap on each tool container.
+
+`harness/docker.py` bounds what the tested program can write. Its container has a read-only root and runs without capabilities. `/work` and `/tmp` are 64 MB in-memory folders, new for each run, so a file written by one run is not there in the next. Only the compiler writes to the host folder. Standard input goes through a pipe, and the harness keeps the first and last 4,000 characters of each output stream while it reads the rest. The analyser runs of `harness/analyze.py` compile the dataset without running it, and have none of these caps.
 
 ## Run
 
@@ -128,7 +130,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 
 ## Status and limits
 
-- Tested: `tests/` (136 tests, no GPU) covers the loop, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, mutation, and the Juliet conversion. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
+- Tested: `tests/` (164 tests, no GPU) covers the loop, the caps of the tool containers, truncated tool-call sanitization, provenance stamping, verifier/checker rounds, scoring, statistics, mutation, and the Juliet conversion. `analyzers/test.sh` passes in the image, and all 250 CASTLE v1.3 (`0f11051`) original and mutated programs compile under GCC 16.2 and Clang 23.1.6 with ASan/UBSan.
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
 - The 225 held-out programs ran on `protocol-v4-freeze` (`0435e28`): analysers, `llm`, `llm-warnings`, `harness`, `solo`, `checker-replay` and `sanitizer-rule`, one pass each. The three passes of `vote` ran last, after the other results were known, on `36e1196`, with the code and prompts of the freeze.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`, with its deviations at the end.
