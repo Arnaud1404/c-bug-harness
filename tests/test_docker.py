@@ -126,6 +126,8 @@ def test_the_tested_program_gets_no_disk_without_a_size_cap(monkeypatch, tmp_pat
     for argv in seen:
         assert "--read-only" in argv
         assert argv[argv.index("--log-driver") + 1] == "none"  # Docker keeps a copy of the output on disk
+        assert argv[argv.index("--cap-drop") + 1] == "ALL"
+        assert argv[argv.index("--security-opt") + 1] == "no-new-privileges"
     assert f"{host}:/work" in build  # gcc leaves the binary there
     mounts = []
     for i, arg in enumerate(ran):

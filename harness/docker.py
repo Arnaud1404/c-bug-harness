@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 # The model picks the inputs of untrusted C. ASan reserves its shadow memory
 # without touching it, so the cap applies to what the program really uses.
 TOOL_LIMITS = ["--memory", "2g", "--memory-swap", "2g", "--pids-limit", "256",
+               "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                # What a program prints also goes to a log file on disk by default.
                "--read-only", "--log-driver", "none"]
 # Bounds what a container can write, whatever the storage driver. gcc needs /tmp.
