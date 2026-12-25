@@ -113,3 +113,28 @@ def test_a_process_that_never_reads_its_input_ends(monkeypatch, tmp_path):
     assert docker.capture(tmp_path, ["true"], timeout=60, stdin=b"x" * 5_000_000) == (4, "")
     container_runs(monkeypatch, "import time\ntime.sleep(60)")
     assert docker.capture(tmp_path, ["true"], timeout=1, stdin=b"x" * 5_000_000)[0] == 124
+
+
+def test_the_tested_program_gets_no_disk_without_a_size_cap(monkeypatch, tmp_path):
+    (tmp_path / "program").write_text("", encoding="utf-8")
+    seen = container_runs(monkeypatch, "")
+    tools = make_tools(tmp_path, {"name": "p.c", "compile": "gcc p.c -o p"})
+    tools["build_san"][1]()
+    tools["run_input"][1]([], "")
+    build, ran = seen
+    host = str(tmp_path.resolve())
+    for argv in seen:
+        assert "--read-only" in argv
+        assert argv[argv.index("--log-driver") + 1] == "none"  # Docker keeps a copy of the output on disk
+    assert f"{host}:/work" in build  # gcc leaves the binary there
+    mounts = []
+    for i, arg in enumerate(ran):
+        if arg == "-v":
+            mounts.append(ran[i + 1])
+        if arg == "--tmpfs":
+            assert "size=64m" in ran[i + 1]
+            mounts.append(ran[i + 1].split(":")[0])
+    assert len(mounts) == 4
+    assert {"/tmp", "/work"} < set(mounts)
+    for mount in mounts:
+        assert not mount.startswith(host) or mount.endswith((":/work/program.c:ro", ":/work/program:ro"))

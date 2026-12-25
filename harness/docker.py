@@ -1,6 +1,6 @@
 """One way to run a command in the analyser image: the program's workspace at
 /work, no network. Analyser runs also mount the repository read-only at /src;
-model tool calls omit /src and get a memory and process cap."""
+model tool calls omit /src and get memory, process and disk caps."""
 
 from __future__ import annotations
 
@@ -15,7 +15,11 @@ IMAGE = os.environ.get("ANALYZERS_IMAGE", "c-bug-harness-analyzers")
 REPO = Path(__file__).resolve().parent.parent
 # The model picks the inputs of untrusted C. ASan reserves its shadow memory
 # without touching it, so the cap applies to what the program really uses.
-TOOL_LIMITS = ["--memory", "2g", "--memory-swap", "2g", "--pids-limit", "256"]
+TOOL_LIMITS = ["--memory", "2g", "--memory-swap", "2g", "--pids-limit", "256",
+               # What a program prints also goes to a log file on disk by default.
+               "--read-only", "--log-driver", "none"]
+# Bounds what a container can write, whatever the storage driver. gcc needs /tmp.
+SCRATCH = "rw,exec,mode=1777,size=64m"
 CUT = 4000
 
 
@@ -28,11 +32,18 @@ class DockerError(RuntimeError):
 
 
 def command(workdir: Path, argv: list[str], limits: list[str] | None = None,
-            mount_repo: bool = True) -> list[str]:
+            mount_repo: bool = True, files: list[str] | None = None) -> list[str]:
+    """With files, /work is a scratch folder holding only these files of workdir,
+    read-only. Otherwise /work is workdir itself."""
     cmd = ["docker", "run", "--rm", "--network", "none", *(limits or [])]
     if mount_repo:
         cmd += ["-v", f"{REPO}:/src:ro"]
-    cmd += ["-v", f"{workdir.resolve()}:/work"]
+    if files is None:
+        cmd += ["-v", f"{workdir.resolve()}:/work"]
+    else:
+        cmd += ["--tmpfs", f"/work:{SCRATCH}"]
+        for name in files:
+            cmd += ["-v", f"{workdir.resolve() / name}:/work/{name}:ro"]
     # Docker Desktop maps file ownership itself; on Linux the files must stay ours.
     if hasattr(os, "getuid"):
         cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
@@ -61,13 +72,16 @@ def feed(pipe: BinaryIO, data: bytes) -> None:
         pass  # the container ended without reading it all
 
 
-def capture(workdir: Path, argv: list[str], timeout: int, stdin: bytes | None = None) -> tuple[int, str]:
+def capture(workdir: Path, argv: list[str], timeout: int, stdin: bytes | None = None,
+            files: list[str] | None = None) -> tuple[int, str]:
     """Exit code and merged output, cut to 4000 characters for the model."""
-    limits = TOOL_LIMITS if stdin is None else [*TOOL_LIMITS, "-i"]
+    limits = [*TOOL_LIMITS, "--tmpfs", f"/tmp:{SCRATCH}"]
+    if stdin is not None:
+        limits.append("-i")
     stdout: list[str] = []
     stderr: list[str] = []
     timed_out = False
-    with subprocess.Popen(command(workdir, argv, limits, mount_repo=False),
+    with subprocess.Popen(command(workdir, argv, limits, mount_repo=False, files=files),
                           stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
         # One thread per pipe: a full pipe nobody reads would block the program.

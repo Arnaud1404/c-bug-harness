@@ -82,7 +82,9 @@ def make_tools(workdir: Path, test: dict) -> dict[str, tuple[dict, Callable[...,
         argv = ["sh", "-c", script, "_"]
         for arg in args:
             argv.append(str(arg))
-        code, out = docker.capture(workdir, argv, timeout=RUN_TIMEOUT + 30, stdin=str(stdin).encode("utf-8"))
+        # Only the compiler writes to the host folder: what the program writes stays in the container.
+        code, out = docker.capture(workdir, argv, timeout=RUN_TIMEOUT + 30, stdin=str(stdin).encode("utf-8"),
+                                   files=[SOURCE, BINARY])
         return f"exit {code}\n{out}"
 
     return {"build_san": (BUILD_SPEC, build_san), "run_input": (RUN_SPEC, run_input)}
