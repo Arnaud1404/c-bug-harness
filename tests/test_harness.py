@@ -181,13 +181,14 @@ def test_run_input_rejects_non_list_args(tmp_path):
 
 def test_only_model_tool_containers_get_the_memory_and_process_cap(monkeypatch, tmp_path):
     argvs = []
+    real = docker.command
 
-    def fake_run(argv, **kwargs):
-        argvs.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+    def fake_command(*args, **kwargs):
+        argvs.append(real(*args, **kwargs))
+        return [sys.executable, "-c", ""]
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    docker.capture(tmp_path, ["true"], timeout=1)
+    monkeypatch.setattr(docker, "command", fake_command)
+    docker.capture(tmp_path, ["true"], timeout=60)
     docker.run(tmp_path, ["true"])
     assert argvs[0][:5] == ["docker", "run", "--rm", "--network", "none"]
     # Without --memory-swap equal to --memory, Docker adds as much again in swap.
@@ -992,14 +993,6 @@ def test_a_server_or_docker_failure_writes_no_record(server, monkeypatch, tmp_pa
     assert run.main() == 0
     assert saved.exists()
 
-    def no_docker(argv, **kwargs):
-        return subprocess.CompletedProcess(argv, 125, "", "docker: Error response from daemon: no such image")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(docker.subprocess, "run", no_docker)
-        with pytest.raises(docker.DockerError, match="no such image"):
-            docker.capture(tmp_path, ["true"], timeout=1)
-
     def fail(*args, **kwargs):
         raise docker.DockerError("docker: gone")
 
@@ -1048,12 +1041,6 @@ def test_the_pause_is_recorded_apart_from_the_program_time(server, monkeypatch, 
     record = json.loads((tmp_path / "runs" / "llm" / "demo" / "125-7.json").read_text(encoding="utf-8"))
     assert record["cooling_seconds"] == 5.0
     assert record["seconds"] == 0.0
-
-
-def test_a_program_that_exits_125_is_not_a_docker_failure(monkeypatch, tmp_path):
-    monkeypatch.setattr(docker.subprocess, "run",
-                        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 125, "", "usage: program FILE"))
-    assert docker.capture(tmp_path, ["./program"], timeout=1) == (125, "usage: program FILE")
 
 
 def test_run_harness_empty_label_uses_tools_for_workdir(server, monkeypatch, tmp_path):

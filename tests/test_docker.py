@@ -1,0 +1,91 @@
+"""The sandbox around the model's tool calls, without Docker: docker.command
+is replaced by a local Python process, so the pipes are real."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tracemalloc
+
+import pytest
+
+from harness import docker
+
+
+def container_runs(monkeypatch, script: str) -> list[list[str]]:
+    """Runs this Python script in place of the container. Returns the list
+    that receives each docker command line."""
+    real = docker.command
+    seen = []
+
+    def fake(*args, **kwargs):
+        seen.append(real(*args, **kwargs))
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(docker, "command", fake)
+    return seen
+
+
+def old_reply(stdout: str, stderr: str) -> str:
+    out = stdout + stderr
+    if len(out) > 4000:
+        out = out[:2000] + "\n[... cut ...]\n" + out[-2000:]
+    return out
+
+
+def test_a_print_loop_does_not_fill_the_memory(monkeypatch, tmp_path):
+    container_runs(monkeypatch, "import sys\nfor i in range(400): sys.stdout.write('x' * 99_999 + '\\n')\nsys.exit(3)")
+    tracemalloc.start()
+    try:
+        code, out = docker.capture(tmp_path, ["true"], timeout=60)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert code == 3
+    assert out == old_reply("x" * 5000, "x" * 1999 + "\n")
+    assert peak < 5_000_000
+
+
+@pytest.mark.parametrize(("printed", "errors"), [
+    (0, 0), (4000, 0), (4001, 0), (0, 4001), (2500, 1500), (2500, 1501), (100, 9000), (9000, 100),
+    (4000, 4000), (4001, 4001), (70_000, 70_000), (8001, 0), (0, 8001),
+])
+def test_the_model_reads_the_same_cut_output(monkeypatch, tmp_path, printed, errors):
+    numbers = "('%06d ' * 20000) % tuple(range(20000))"
+    container_runs(monkeypatch, f"import sys\nt = {numbers}\n"
+                                f"sys.stdout.write(t[:{printed}])\nsys.stderr.write(t[-{errors} or len(t):])")
+    text = ("%06d " * 20000) % tuple(range(20000))
+    assert docker.capture(tmp_path, ["true"], timeout=60) == (
+        0, old_reply(text[:printed], text[-errors or len(text):]))
+
+
+def test_a_timeout_stops_a_process_that_still_prints(monkeypatch, tmp_path):
+    container_runs(monkeypatch, "while True: print('x' * 1000)")
+    assert docker.capture(tmp_path, ["true"], timeout=1) == (124, "timed out after 1 s")
+
+
+def test_an_interrupted_capture_leaves_no_process(monkeypatch, tmp_path):
+    container_runs(monkeypatch, "import time\ntime.sleep(60)")
+    started = []
+    real = subprocess.Popen.wait
+
+    def interrupted(self, timeout=None):
+        if not started:
+            started.append(self)
+            raise KeyboardInterrupt
+        return real(self, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "wait", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        docker.capture(tmp_path, ["true"], timeout=60)
+    assert started[0].poll() is not None
+
+
+def test_only_a_docker_message_makes_a_docker_failure(monkeypatch, tmp_path):
+    message = "docker: Error response from daemon: no such image"
+    container_runs(monkeypatch, f"import sys\nsys.stderr.write({message!r})\nsys.exit(125)")
+    with pytest.raises(docker.DockerError, match="no such image"):
+        docker.capture(tmp_path, ["true"], timeout=60)
+    monkeypatch.undo()
+    container_runs(monkeypatch, "import sys\nsys.stderr.write('usage: program FILE')\nsys.exit(125)")
+    assert docker.capture(tmp_path, ["./program"], timeout=60) == (125, "usage: program FILE")

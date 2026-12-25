@@ -7,13 +7,16 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
+from typing import TextIO
 
 IMAGE = os.environ.get("ANALYZERS_IMAGE", "c-bug-harness-analyzers")
 REPO = Path(__file__).resolve().parent.parent
 # The model picks the inputs of untrusted C. ASan reserves its shadow memory
 # without touching it, so the cap applies to what the program really uses.
 TOOL_LIMITS = ["--memory", "2g", "--memory-swap", "2g", "--pids-limit", "256"]
+CUT = 4000
 
 
 # What the docker client prints when no container ran.
@@ -40,17 +43,41 @@ def run(workdir: Path, argv: list[str]) -> int:
     return subprocess.run(command(workdir, argv), check=False).returncode
 
 
+def read_ends(stream: TextIO, kept: list[str]) -> None:
+    """Reads the stream to its end and keeps the first and last CUT characters:
+    enough to cut the merged output, without holding what a print loop writes."""
+    head = stream.read(CUT)
+    tail = ""
+    while chunk := stream.read(65536):
+        tail = (tail + chunk)[-CUT:]
+    kept.append(head + tail)
+
+
 def capture(workdir: Path, argv: list[str], timeout: int) -> tuple[int, str]:
     """Exit code and merged output, cut to 4000 characters for the model."""
-    try:
-        done = subprocess.run(command(workdir, argv, TOOL_LIMITS, mount_repo=False),
-                              capture_output=True, text=True,
-                              errors="replace", timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
+    stdout: list[str] = []
+    stderr: list[str] = []
+    timed_out = False
+    with subprocess.Popen(command(workdir, argv, TOOL_LIMITS, mount_repo=False), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
+        # One thread per pipe: a full pipe nobody reads would block the program.
+        threads = [threading.Thread(target=read_ends, args=(proc.stdout, stdout)),
+                   threading.Thread(target=read_ends, args=(proc.stderr, stderr))]
+        for thread in threads:
+            thread.start()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:
+            proc.kill()  # does nothing once the process has ended
+            for thread in threads:
+                thread.join()
+    if timed_out:
         return 124, f"timed out after {timeout} s"
-    if done.returncode in (1, 125) and DOCKER_FAILURE.search(done.stderr):
-        raise DockerError(done.stderr.strip()[:300])
-    out = done.stdout + done.stderr
-    if len(out) > 4000:
-        out = out[:2000] + "\n[... cut ...]\n" + out[-2000:]
-    return done.returncode, out
+    if proc.returncode in (1, 125) and DOCKER_FAILURE.search(stderr[0]):
+        raise DockerError(stderr[0].strip()[:300])
+    out = stdout[0] + stderr[0]
+    if len(out) > CUT:
+        out = out[:CUT // 2] + "\n[... cut ...]\n" + out[-(CUT // 2):]
+    return proc.returncode, out
