@@ -79,7 +79,7 @@ On the 225 programs kept out of the pilot, one pass at temperature 0, except the
 
 The model never runs anything itself. `harness/loop.py` runs every tool in a container with no network and sends the real output back. The loop enforces its rules in code: at most 3 tool calls per turn, no rerun of a call that already gave real output, an error reply for a malformed call, and a 2 GB memory and 256-process cap on each tool container.
 
-`harness/docker.py` bounds what the tested program can write. Its container has a read-only root and runs without capabilities. `/work` and `/tmp` are 64 MB in-memory folders, new for each run, so a file written by one run is not there in the next. Only the compiler writes to the host folder. Standard input goes through a pipe, and the harness keeps the first and last 4,000 characters of each output stream while it reads the rest. The analyser runs of `harness/analyze.py` compile the dataset without running it, and have none of these caps.
+`harness/docker.py` bounds what the tested program can write. Its container has a read-only root and runs without capabilities. `/work` and `/tmp` are 64 MB in-memory folders, new for each run, so a file written by one run is not there in the next. Only the compiler writes to the host folder. Standard input goes through a pipe, and the harness keeps the first and last 4,000 characters of each output stream while it reads the rest. The analyser runs of `harness/analyze.py` compile the dataset without running it, and have none of these caps. The published runs predate the disk, output and privilege caps: they had only the network, memory and process limits.
 
 ## Run
 
