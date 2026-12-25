@@ -218,3 +218,34 @@ Written after a review of the code at `protocol-v5-freeze`. At 07:20, C had 88 o
 ### Cost
 
 - Conditions are compared on calls and tokens, not on seconds. The run was slowed down and paused to keep the machine quiet, and the seconds of N include tool runs of round 2 that it does not use.
+
+## 25 December 2026: scoring code, written before any result is read
+
+The run is paused with 95 of the 260 records of C. None has been scored or opened. This code was tested on the published CASTLE records and on synthetic ones. The run itself keeps the code of `protocol-v5-freeze`.
+
+| Rule above | Command |
+|---|---|
+| Same HTTP 5xx error 3 times on one program | `python scripts/record_failure.py LOG RUN_DIR ID` |
+| Condition N, then E | `python -m harness.run no-checker`, `python -m harness.run vote` |
+| Step 1, step 2, unreadable answers per condition | `python -m harness.stats --compare` |
+| Random filter | `python -m harness.stats --random-filter` |
+| Step 5, blind reading of 30 false positives | `python scripts/second_reading.py no-checker-packet` and `no-checker-join` |
+
+- **Server errors**: the run stops after 3 failures on one program. `record_failure.py` finds the 3 identical errors in the log, then writes the record of an unreadable answer, with the error in its `failure` field. The run then starts again and skips this program. A program without a record still stops the scoring.
+- **Findings removed**: the random filter removes as many findings as the checker. On CASTLE that is 33, and not the 32 above, because one of them is a second match on a bug already counted. Each draw is judged again with `castle.judge`.
+- **Check on CASTLE**: median F1 of 0.51 for the random filter (95% of draws from 0.47 to 0.55), 0.56 for the checker, as in the review.
+- **Still open**: the parsers now treat a looping answer as unreadable, but the run does not have this fix. If such an answer stops the run, the record made with the fix has another commit, and `harness.stats` refuses to mix the two. The way to accept it must be written here before the scoring.
+
+After the last record, copy the runs `harness/gemma4-e4b-v5-test-t0` and `llm-warnings/gemma4-e4b-v5-test-v1` to `v3` into `runs/` of the checkout that scores, and the converted set into `data/juliet/converted`. Then:
+
+```bash
+export CASTLE_DIR=data/juliet/converted
+C=harness/gemma4-e4b-v5-test-t0 N=no-checker/gemma4-e4b-v5-test-t0 E=vote/gemma4-e4b-v5-test
+P=llm-warnings/gemma4-e4b-v5-test
+python -m harness.run no-checker --label gemma4-e4b-v5-test-t0 --from $C --exclude-pilot
+python -m harness.run vote --label gemma4-e4b-v5-test --from $P-v1 $P-v2 $P-v3 --exclude-pilot
+python -m harness.stats --compare $C $N --exclude-pilot        # step 1
+python -m harness.stats --compare $E $N --exclude-pilot        # step 2
+python -m harness.stats --random-filter $N $C --exclude-pilot
+python scripts/second_reading.py no-checker-packet DIR gemma4-e4b-v5-test-t0
+```
