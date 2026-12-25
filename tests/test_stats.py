@@ -65,9 +65,9 @@ def test_compare_prints_the_gaps_and_the_cost_of_both_runs(monkeypatch, tmp_path
     assert stats.main() == 0
     out = capsys.readouterr().out
     assert "## harness/x minus solo/x" in out
-    assert "| all | 2 | precision | +0.000 | +0.000 to +0.000 | 1 | 0 | 1.000 |" in out
-    assert "| all | 2 | F1 | +0.333 | +0.000 to +1.000 | 1 | 0 | 1.000 |" in out
-    assert "| solo/x | 2 | 200 | 60 | 30 | 6 |" in out
+    assert "| all | 2 | precision | +0.000 | +0.000 to +0.000 | no | 1 | 0 | 1.000 |" in out
+    assert "| all | 2 | F1 | +0.333 | +0.000 to +1.000 | no | 1 | 0 | 1.000 |" in out
+    assert "| solo/x | 2 | 200 | 60 | 30 | 6 | 0 of 2 |" in out
 
 
 def test_bug_losses_names_the_first_stage_without_the_bug():

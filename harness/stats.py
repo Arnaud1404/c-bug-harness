@@ -280,6 +280,16 @@ def print_repeats(names: list[str], tests: dict[str, dict], groups: dict) -> Non
           f"{' '.join(changed)}".rstrip())
 
 
+def nested(names: list[str], runs: list[dict[str, dict]]) -> bool:
+    """True when one run is the other without its checker. Its findings then
+    include those of the other, so one count of McNemar's test is 0 by construction."""
+    for own, other in ((0, 1), (1, 0)):
+        if names[own].startswith("no-checker/"):
+            for record in runs[own].values():
+                return names[other] in record["provenance"].get("sources", {})
+    return False
+
+
 def print_pair(names: list[str], tests: dict[str, dict], groups: dict) -> None:
     runs = []
     found = []
@@ -294,8 +304,9 @@ def print_pair(names: list[str], tests: dict[str, dict], groups: dict) -> None:
         cluster[pid] = test["cwe"]
         vulnerable[pid] = test["vulnerable"]
     print(f"## {names[1]} minus {names[0]}")
-    print("| CWEs | programs | metric | gap | 95% interval | bug found by the second only | by the first only | p |")
-    print("|---|---|---|---|---|---|---|---|")
+    print("| CWEs | programs | metric | gap | 95% interval | excludes 0 | bug found by the second only "
+          "| by the first only | p (bugs found) |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for scope, keep in (("all", None), ("sanitizer-observable", True), ("others", False)):
         first = {}
         second = {}
@@ -313,11 +324,14 @@ def print_pair(names: list[str], tests: dict[str, dict], groups: dict) -> None:
             continue
         for title, metric in (("precision", lambda tp, fp, _: precision(tp, fp)), ("F1", f1)):
             result = bootstrap_gap(first, second, cluster, vulnerable, metric)
-            shown = "n/a | n/a" if result is None else f"{result[0]:+.3f} | {result[1]:+.3f} to {result[2]:+.3f}"
-            print(f"| {scope} | {len(first)} | {title} | {shown} | {gained} | {lost} "
-                  f"| {score.mcnemar(gained, lost):.3f} |")
-    print("\n| run | calls | prompt tok | compl tok | compl tok per program | s |")
-    print("|---|---|---|---|---|---|")
+            shown = "n/a | n/a | n/a"
+            if result is not None:
+                excludes = "yes" if result[1] > 0 or result[2] < 0 else "no"
+                shown = f"{result[0]:+.3f} | {result[1]:+.3f} to {result[2]:+.3f} | {excludes}"
+            p = "n/a" if nested(names, runs) else f"{score.mcnemar(gained, lost):.3f}"
+            print(f"| {scope} | {len(first)} | {title} | {shown} | {gained} | {lost} | {p} |")
+    print("\n| run | calls | prompt tok | compl tok | compl tok per program | s | programs with an unreadable answer |")
+    print("|---|---|---|---|---|---|---|")
     for name, records in zip(names, runs, strict=True):
         calls = prompt = completion = 0
         seconds = 0.0
@@ -325,9 +339,13 @@ def print_pair(names: list[str], tests: dict[str, dict], groups: dict) -> None:
             calls += total["calls"]
             prompt += total["prompt"]
             completion += total["completion"]
+        unreadable = 0
         for record in records.values():
             seconds += record["seconds"]
-        print(f"| {name} | {calls} | {prompt} | {completion} | {completion / len(records):.0f} | {seconds:.0f} |")
+            if score.invalid_count([record]):
+                unreadable += 1
+        print(f"| {name} | {calls} | {prompt} | {completion} | {completion / len(records):.0f} | {seconds:.0f} "
+              f"| {unreadable} of {len(records)} |")
 
 
 def main() -> int:
@@ -341,7 +359,7 @@ def main() -> int:
     group.add_argument("--pilot", action="store_true")
     group.add_argument("--exclude-pilot", action="store_true")
     args = parser.parse_args()
-    if not args.repeats and not args.compare and not (args.llm and args.harness):
+    if not (args.repeats or args.compare or (args.llm and args.harness)):
         parser.error("give --llm and --harness, --repeats, or --compare")
     castle.require_pinned()
     dataset = castle.load()
