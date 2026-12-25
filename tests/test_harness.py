@@ -1452,6 +1452,34 @@ def test_loop_sanitizes_truncated_tool_call_arguments(server):
     assert server.seen[1]["messages"][4]["content"].startswith("error:")
 
 
+LOOPING_ANSWERS = {
+    "deep": "[" * 20_000,
+    "long number": '{"line": ' + "9" * 5_000 + "}",
+    "deep but valid": '{"verdict": "refuted", "reason": ' + "[" * 1_500 + "]" * 1_500 + "}",
+}
+
+
+@pytest.mark.parametrize("text", LOOPING_ANSWERS.values(), ids=LOOPING_ANSWERS.keys())
+def test_a_looping_answer_is_unreadable_and_does_not_stop_the_run(server, text):
+    assert loop.parse_json(text) is None
+    assert castle.parse_llm_report("int x;", f"```json{text}```") == []
+    assert score.unreadable(f"```json{text}```")
+    call = {"id": "c1", "type": "function", "function": {"name": "run_input", "arguments": text}}
+    server.replies = [reply(calls=[call]), reply('{"verdict": "refuted"}')]
+    tools = {"build_san": ({"name": "build_san"}, lambda: "exit 0"),
+             "run_input": ({"name": "run_input"}, lambda args, stdin: "exit 0")}
+    trace = []
+    assert loop.run_agent("verifier", "task", tools, trace) == '{"verdict": "refuted"}'
+    assert server.seen[1]["messages"][3]["content"].startswith("error:")
+    json.dumps(trace, indent=1)
+
+
+def test_nesting_is_refused_past_the_limit_only():
+    for depth, kept in ((loop.MAX_DEPTH, True), (loop.MAX_DEPTH + 1, False)):
+        text = "[" * depth + "1" + "]" * depth
+        assert (loop.parse_json(text) is not None) == kept
+
+
 def test_run_llm_warnings_anonymizes_findings_and_stamps_provenance(server, monkeypatch, tmp_path):
     code = "int main(void) {\n    int a[2];\n    return a[2];\n}"
     dataset = {

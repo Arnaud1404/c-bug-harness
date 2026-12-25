@@ -36,6 +36,8 @@ AGENTS = Path(__file__).resolve().parent.parent / "agents"
 MAX_TOKENS = 8192
 # max_turns bounds the turns, this bounds the containers one turn can start.
 MAX_CALLS_PER_TURN = 3
+# A real answer nests 3 levels. json reads far more than it can write back into a record.
+MAX_DEPTH = 50
 FENCED_BLOCK = re.compile(r"```(?:json)?\s*([\s\S]*?)```")
 
 
@@ -110,9 +112,36 @@ def load_agent(name: str) -> dict:
     return agent
 
 
+def too_deep(value: object) -> bool:
+    """True when lists and objects nest more than MAX_DEPTH levels."""
+    level = [value]
+    for _ in range(MAX_DEPTH + 1):
+        inner: list = []
+        for item in level:
+            if isinstance(item, dict):
+                inner.extend(item.values())
+            elif isinstance(item, list):
+                inner.extend(item)
+        if not inner:
+            return False
+        level = inner
+    return True
+
+
 def parse_json(text: str):
-    """The JSON answer: last valid fenced block, bare JSON, or first JSON
-    object/array embedded in prose; None when nothing parses."""
+    """The JSON answer, or None when it cannot be read. json also raises
+    RecursionError on deep nesting and a plain ValueError on a very long
+    number, which a looping model can write."""
+    try:
+        answer = find_json(text)
+    except (ValueError, RecursionError):
+        return None
+    return None if too_deep(answer) else answer
+
+
+def find_json(text: str):
+    """Last valid fenced block, bare JSON, or first JSON object/array embedded
+    in prose; None when nothing parses."""
     blocks = FENCED_BLOCK.findall(text)
     for block in reversed(blocks):
         try:
@@ -174,7 +203,9 @@ def sanitize_tool_calls(calls: list) -> tuple[list[dict], list[tuple[str, str | 
                 arguments = json.loads(raw_args or "{}")
             else:
                 arguments = None
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, RecursionError):
+            arguments = None
+        if too_deep(arguments):
             arguments = None
         # Strict Jinja templates (llama-server) fail with HTTP 500 on truncated/non-object JSON arguments.
         safe_args_text = json.dumps(arguments) if isinstance(arguments, dict) else "{}"

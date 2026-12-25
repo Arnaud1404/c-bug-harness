@@ -59,7 +59,7 @@ def unreadable(answer: str) -> bool:
     match = castle.JSON_BLOCK.search(answer)
     try:
         return match is None or not isinstance(json.loads(match.group("json")), list)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return True
 
 

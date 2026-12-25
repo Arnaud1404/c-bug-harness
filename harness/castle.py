@@ -97,7 +97,7 @@ def parse_llm_report(code: str, report: str) -> list[dict]:
         return []
     try:
         findings = json.loads(match.group("json"))
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):  # invalid JSON, a very long number, or deep nesting
         return []
     if not isinstance(findings, list):
         return []
