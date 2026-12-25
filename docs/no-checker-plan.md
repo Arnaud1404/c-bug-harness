@@ -232,7 +232,7 @@ The run is paused with 95 of the 260 records of C. None has been scored or opene
 | Step 5, blind reading of 30 false positives | `python scripts/second_reading.py no-checker-packet` and `no-checker-join` |
 
 - **Server errors**: the run stops after 3 failures on one program. `record_failure.py` finds the 3 identical errors in the log, then writes the record of an unreadable answer, with the error in its `failure` field. The run then starts again and skips this program. A program without a record still stops the scoring.
-- **Findings removed**: the random filter removes as many findings as the checker. On CASTLE that is 33, and not the 32 above, because one of them is a second match on a bug already counted. Each draw is judged again with `castle.judge`.
+- **Findings removed**: the random filter removes as many findings as separate N from C. On CASTLE that is 33: 31 rejected by the checker and 2 dropped by the verifier in the second round. It is not the 32 above, because one of them is a second match on a bug already counted. Each draw is judged again with `castle.judge`.
 - **Check on CASTLE**: median F1 of 0.51 for the random filter (95% of draws from 0.47 to 0.55), 0.56 for the checker, as in the review.
 - **Still open**: the parsers now treat a looping answer as unreadable, but the run does not have this fix. If such an answer stops the run, the record made with the fix has another commit, and `harness.stats` refuses to mix the two. The way to accept it must be written here before the scoring.
 
