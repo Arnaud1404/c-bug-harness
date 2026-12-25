@@ -3,12 +3,15 @@
   python -m harness.stats --llm gemma4-e4b-v2-t0 --harness gemma4-e4b-v2-t0 [--pilot | --exclude-pilot]
   python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3 [--pilot | --exclude-pilot]
   python -m harness.stats --compare solo/LABEL harness/LABEL [--pilot | --exclude-pilot]
+  python -m harness.stats --random-filter no-checker/LABEL harness/LABEL [--pilot | --exclude-pilot]
 
 The first form compares the harness with the model alone: bootstrap interval
 on the precision gap, the stage where each real bug is lost, the reasons of
 the rejections, and the cost per true positive. The second one gives the
 spread of the scores over runs of one condition. The third one gives the
 precision and F1 gaps of the second run minus the first, with what each cost.
+The fourth one compares the F1 of the second run with that of a filter that
+removes as many findings from the first one at random.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from harness.pipeline import NO_ANSWER
 
 STAGES = ("triage", "verifier", "checker")
 RESAMPLES = 10_000
+FILTER_DRAWS = 1_000
 Counts = dict[str, tuple[int, int]]  # program id -> (tp, fp)
 
 
@@ -280,6 +284,70 @@ def print_repeats(names: list[str], tests: dict[str, dict], groups: dict) -> Non
           f"{' '.join(changed)}".rstrip())
 
 
+def random_filter(base: dict[str, dict], filtered: dict[str, dict], tests: dict[str, dict], groups: dict,
+                  draws: int = FILTER_DRAWS, seed: int = 0) -> tuple[int, list[float]]:
+    """How many findings of base the filter removed, and the sorted F1 of base
+    without that many findings drawn at random. Each draw is judged again:
+    a program keeps its tp while one matching finding is left."""
+    pool = []
+    vulnerable = left = 0
+    for pid, record in base.items():
+        keys = set()
+        for index, finding in enumerate(record["findings"]):
+            pool.append((pid, index))
+            keys.add((finding["line"], finding["cwe"]))
+        for finding in filtered[pid]["findings"]:
+            if (finding["line"], finding["cwe"]) not in keys:
+                raise SystemExit(f"{pid}: the second run has a finding that the first one lacks")
+        left += len(filtered[pid]["findings"])
+        vulnerable += tests[pid]["vulnerable"]
+    whole = counts(base, tests, groups)
+    total_tp = total_fp = 0
+    for tp, fp in whole.values():
+        total_tp += tp
+        total_fp += fp
+    removed = len(pool) - left
+    rng = random.Random(seed)
+    scores = []
+    for _ in range(draws):
+        gone: dict[str, set[int]] = {}
+        for pid, index in rng.sample(pool, removed):
+            gone.setdefault(pid, set()).add(index)
+        tp, fp = total_tp, total_fp
+        for pid, indexes in gone.items():
+            rest = []
+            for index, finding in enumerate(base[pid]["findings"]):
+                if index not in indexes:
+                    rest.append(finding)
+            result = judge(tests[pid], rest, groups)
+            tp += result["tp"] - whole[pid][0]
+            fp += result["fp"] - whole[pid][1]
+        scores.append(f1(tp, fp, vulnerable) or 0.0)
+    scores.sort()
+    return removed, scores
+
+
+def print_random_filter(names: list[str], tests: dict[str, dict], groups: dict) -> None:
+    runs = []
+    for name in names:
+        condition, label = name.split("/", 1)
+        runs.append(load(condition, label, tests))
+    removed, scores = random_filter(runs[0], runs[1], tests, groups)
+    print(f"## {names[1]} against a random filter of {names[0]}")
+    for name, records in zip(names, runs, strict=True):
+        print(f"- {name}: F1 {summary(records, tests, groups)[0]['F1']:.3f}")
+    low = scores[int(0.025 * len(scores))]
+    high = scores[min(int(0.975 * len(scores)), len(scores) - 1)]
+    reached = 0
+    own = summary(runs[1], tests, groups)[0]["F1"]
+    for value in scores:
+        if value >= own:
+            reached += 1
+    print(f"- {removed} findings removed at random, {len(scores)} draws: median F1 {statistics.median(scores):.3f}, "
+          f"95% of draws from {low:.3f} to {high:.3f}")
+    print(f"- draws at least as good as {names[1]}: {reached} of {len(scores)}")
+
+
 def nested(names: list[str], runs: list[dict[str, dict]]) -> bool:
     """True when one run is the other without its checker. Its findings then
     include those of the other, so one count of McNemar's test is 0 by construction."""
@@ -354,13 +422,14 @@ def main() -> int:
     parser.add_argument("--harness")
     parser.add_argument("--repeats", nargs="+", metavar="CONDITION/LABEL")
     parser.add_argument("--compare", nargs=2, metavar="CONDITION/LABEL")
+    parser.add_argument("--random-filter", nargs=2, metavar="CONDITION/LABEL")
     parser.add_argument("--without", nargs="*", default=[], metavar="ID")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--pilot", action="store_true")
     group.add_argument("--exclude-pilot", action="store_true")
     args = parser.parse_args()
-    if not (args.repeats or args.compare or (args.llm and args.harness)):
-        parser.error("give --llm and --harness, --repeats, or --compare")
+    if not (args.repeats or args.compare or args.random_filter or (args.llm and args.harness)):
+        parser.error("give --llm and --harness, --repeats, --compare, or --random-filter")
     castle.require_pinned()
     dataset = castle.load()
     groups = castle.accepted_cwes(dataset)
@@ -379,6 +448,9 @@ def main() -> int:
         return 0
     if args.compare:
         print_pair(args.compare, tests, groups)
+        return 0
+    if args.random_filter:
+        print_random_filter(args.random_filter, tests, groups)
         return 0
     llm = load("llm", args.llm, tests)
     harness = load("harness", args.harness, tests)

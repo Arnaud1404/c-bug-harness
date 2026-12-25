@@ -103,6 +103,7 @@ python -m harness.score [--exclude-pilot]
 python -m harness.stats --llm gemma4-e4b-t0 --harness gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python -m harness.stats --repeats llm/LABEL-r1 llm/LABEL-r2 llm/LABEL-r3
 python -m harness.stats --compare solo/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pilot | --exclude-pilot]
+python -m harness.stats --random-filter no-checker/gemma4-e4b-t0 harness/gemma4-e4b-t0 [--pilot | --exclude-pilot]
 python scripts/heldout_details.py # the other figures of the report on the 225 programs
 python scripts/second_reading.py table # the categories given to the false positives of A, C, D and E
 scripts/fetch-juliet.sh           # Juliet 1.3.1 (671 MB) and CWE 4.16 -> data/juliet/
