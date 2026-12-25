@@ -190,3 +190,31 @@ Measured on the 310 programs, in the analyser image, without network:
 The committed simulation is a new version of the one used above, with other random draws. For 260 programs and the gaps seen on CASTLE, it shows step 1 in 42 to 87% of cases and both steps in 8 to 23%. Without a true gap, 6 to 8% of the intervals exclude 0. The conclusions above do not change.
 
 Before the run: tag the code, then start the calibration.
+
+## 25 December 2026: reading rules, written during the run
+
+Written after a review of the code at `protocol-v5-freeze`. At 07:20, C had 88 of its 260 records and the vote had none. Nothing had been scored, and no finding or label had been read. Only the number of records, the exit codes and the timeouts of the tool runs had been counted. The conditions, the order of the comparisons and the sizes do not change.
+
+### What step 1 can say
+
+- C is always a subset of N: the checker only sees bugs that the verifier left standing in round 1. N therefore has at least as many true positives and at least as many false positives as C.
+- By algebra, N has the better F1 as soon as the share of real bugs among those removed is above F1(C) / 2. On CASTLE that share was 53% (17 of 32) and the threshold 28%.
+- An interval above 0 therefore means "this checker rejects too much for F1". It does not mean that the checker has no information, and the report must not say so.
+- Secondary, without a claim: the F1 of C against a filter that removes the same number of findings from N at random, 1,000 draws, seed 0. On CASTLE the random filter had a median F1 of 0.51 and the checker 0.56.
+- The McNemar p-value printed for N minus C is not quoted, because one of its two counts is 0 by construction.
+- An interval "excludes 0" on its unrounded bounds.
+
+### The false-alarm rate of step 1
+
+- The simulation without a true gap swaps N and C in half of the CWEs. In a swapped CWE, C can have more findings than N, which cannot happen.
+- The figure of 6 to 8% therefore does not describe step 1. No other figure replaces it yet, and the report must say so. The simulation of N against E is not concerned.
+
+### Unreadable answers and server errors
+
+- An unreadable answer counts as no finding, as in the frozen code. The number of programs concerned is given for each condition, out of 260.
+- The run already tries again a program that fails on a server error. If the same program gets the same HTTP 5xx error 3 times, it counts as an unreadable answer and the condition is still reported. A timeout caused by a pause of the machine does not count as one of the 3.
+- If an unreadable answer crashes the parser, by deep nesting or by a very long number, the fix treats it as unreadable. The fix and the programs concerned are listed here.
+
+### Cost
+
+- Conditions are compared on calls and tokens, not on seconds. The run was slowed down and paused to keep the machine quiet, and the seconds of N include tool runs of round 2 that it does not use.
