@@ -52,6 +52,13 @@ def main() -> int:
                 errors.append(f"cited directory {cited} holds no tracked file")
         elif cited not in tracked:
             errors.append(f"cited file {cited} is not tracked")
+    records = 0
+    for path in tracked:
+        if path.startswith("runs/") and path.endswith(".json"):
+            records += 1
+    count_claim = "Les " + f"{records:,}".replace(",", "\\,") + " JSON sont dans"
+    if count_claim not in tex:
+        errors.append(f"runs/ holds {records} tracked JSON files: the report must say {count_claim!r}")
     for claim, path, backing in FACTS:
         if claim not in tex:
             errors.append(f"proposal no longer says {claim!r}: update FACTS")
