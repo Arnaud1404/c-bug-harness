@@ -282,3 +282,13 @@ The run ended on 26 December 2026 with the 260 records of C and of each pass of 
 Commands: those of the section above, `python -m harness.stats --compare $E $C --exclude-pilot` and `python scripts/no_checker_details.py`.
 
 Not done: step 5, the blind reading of 30 of the 81 false positives of N. The records are not published yet.
+
+## 26 December 2026: replay of the checker with Qwen4, rules written before the run
+
+An addition decided by Arnaud Gomes after the results above were known. The plan left this replay out of the test. It is exploratory: it changes neither the primary result nor its reading, and no claim comes from it.
+
+- **Question**: step 1 stayed open with Gemma as checker. Does the harness score better with a larger model in that role, on the same bugs and the same evidence?
+- **Condition Q**: `checker-replay` with Qwen4 35B-A3B on the records of C, temperature 0, reasoning budget 1,024, code and prompts of `protocol-v5-freeze`. It asks again for the last checker decision of the 169 bugs that reached the checker. Only `accept` keeps a bug.
+- **Gaps on F1, precision next to each**: Q minus C, then Q minus N, with the bootstrap of the primary result. Both are printed whatever they are, without a claim, split by sanitizer-observable CWEs.
+- **Also printed**: Q against a random filter of N that removes as many findings, and the number of programs with an unreadable answer.
+- **Limits**: Qwen4 changes the model and its size together, so a gain would not say which one matters. Q has no second round: a `retry` drops the bug, while C could check it again. One pass, on programs whose results for C, N and E are already known.
