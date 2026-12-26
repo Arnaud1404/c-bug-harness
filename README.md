@@ -112,6 +112,7 @@ scripts/fetch-juliet.sh           # Juliet 1.3.1 (671 MB) and CWE 4.16 -> data/j
 python -m harness.juliet          # 310 single-file programs -> data/juliet/converted/
 CASTLE_DIR=data/juliet/converted python -m harness.analyze
 python scripts/simulate_checker_power.py # what the size of the Juliet test can show
+CASTLE_DIR=data/juliet/converted python scripts/no_checker_details.py # secondary results of that test, once its runs exist
 python scripts/check_proposal.py  # the report cites only tracked files and the numbers in the code
 ```
 
