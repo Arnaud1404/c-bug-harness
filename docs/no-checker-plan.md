@@ -292,3 +292,27 @@ An addition decided by Arnaud Gomes after the results above were known. The plan
 - **Gaps on F1, precision next to each**: Q minus C, then Q minus N, with the bootstrap of the primary result. Both are printed whatever they are, without a claim, split by sanitizer-observable CWEs.
 - **Also printed**: Q against a random filter of N that removes as many findings, and the number of programs with an unreadable answer.
 - **Limits**: Qwen4 changes the model and its size together, so a gain would not say which one matters. Q has no second round: a `retry` drops the bug, while C could check it again. One pass, on programs whose results for C, N and E are already known.
+
+## 26 December 2026: results of the replay with Qwen4
+
+The 260 records come from the code of `protocol-v5-freeze`, with no failed call. Qwen4 answered 169 times, once per bug, in 65 minutes. It accepted 112 bugs, rejected 48 and sent 8 back, which drops them. One answer was unreadable. Exploratory, without a claim, as fixed before the run.
+
+| Condition | TP | FP | Precision | Recall | Line-exact recall | F1 | Programs with an unreadable answer |
+|---|---|---|---|---|---|---|---|
+| C: Gemma as checker | 68 | 42 | 0.618 | 0.436 | 0.359 | 0.511 | 1 of 260 |
+| N: no checker | 88 | 81 | 0.521 | 0.564 | 0.442 | 0.542 | 1 of 260 |
+| Q: Qwen4 as checker | 75 | 37 | 0.670 | 0.481 | 0.385 | 0.560 | 2 of 260 |
+
+| Gap | Metric | All (260) | Sanitizer-observable (170) | Others (90) |
+|---|---|---|---|---|
+| Q minus C | F1 | +0.048 (-0.013 to +0.127) | -0.002 (-0.056 to +0.047) | +0.207 (+0.045 to +0.432) |
+| Q minus C | Precision | +0.051 (-0.012 to +0.120) | +0.037 (-0.040 to +0.120) | +0.181 (+0.022 to +0.536) |
+| Q minus N | F1 | +0.018 (-0.043 to +0.068) | +0.046 (-0.013 to +0.098) | -0.042 (-0.189 to +0.068) |
+| Q minus N | Precision | +0.149 (+0.082 to +0.214) | +0.170 (+0.098 to +0.251) | +0.091 (-0.096 to +0.205) |
+
+- On all programs, both F1 intervals include 0: these data do not show that Qwen4 is a better checker than Gemma, nor that it beats no checker.
+- Against no checker, Qwen4 removes 44 of 81 false positives and 13 of 88 bugs found. Precision rises, recall falls.
+- Against Gemma, it finds 12 bugs that C misses and misses 5 that C finds. 11 of the 12 are on the CWEs that sanitizers cannot observe, where Gemma lost most of its bugs. This split has 90 programs and its intervals are not corrected for the number of gaps read.
+- The random filter, which removes as many findings, has a median F1 of 0.433 (95% of draws from 0.390 to 0.479). No draw of 1,000 reaches Q.
+
+Commands: with `Q=checker-replay/qwen4-v5-test-t0`, `python -m harness.stats --compare $C $Q --exclude-pilot`, the same with `$N` first, `python -m harness.stats --random-filter $N $Q --exclude-pilot`, and `python -m harness.score --exclude-pilot` for the scores of Q.
