@@ -249,3 +249,36 @@ python -m harness.stats --compare $E $N --exclude-pilot        # step 2
 python -m harness.stats --random-filter $N $C --exclude-pilot
 python scripts/second_reading.py no-checker-packet DIR gemma4-e4b-v5-test-t0
 ```
+
+## 26 December 2026: results on the 260 programs
+
+The run ended on 26 December 2026 with the 260 records of C and of each pass of the vote, all from the code of `protocol-v5-freeze`. It was paused several times. In C, 4 calls timed out on 25 December and their programs were run again. No record of an unreadable answer had to be written by hand. Nothing was scored before the last record.
+
+| Condition | TP | FP | Precision | Recall | Line-exact recall | F1 | Calls | Completion tokens | Programs with an unreadable answer |
+|---|---|---|---|---|---|---|---|---|---|
+| C: full harness | 68 | 42 | 0.618 | 0.436 | 0.359 | 0.511 | 977 | 835,467 | 1 of 260 |
+| N: harness without checker | 88 | 81 | 0.521 | 0.564 | 0.442 | 0.542 | 719 | 609,951 | 1 of 260 |
+| E: vote | 77 | 107 | 0.418 | 0.494 | 0.423 | 0.453 | 780 | 912,288 | 8 of 260 |
+
+### Primary result
+
+1. **N minus C on F1: +0.030 (-0.035 to +0.120).** The interval includes 0, so the question stays open: these data do not show that removing the checker improves F1, nor that the checker is worth keeping. Precision falls by 0.097 (-0.157 to -0.026).
+2. **N minus E on F1: +0.089 (+0.013 to +0.165).** Step 1 is not above 0, so this gap is printed without a claim, as fixed before the run, although its interval excludes 0. On precision: +0.102 (+0.011 to +0.185).
+
+### Secondary, without a claim
+
+| Gap on F1 | N minus C | N minus E | C minus E |
+|---|---|---|---|
+| All (260) | +0.030 (-0.035 to +0.120) | +0.089 (+0.013 to +0.165) | +0.058 (-0.037 to +0.145) |
+| Sanitizer-observable (170) | -0.048 (-0.080 to -0.014) | +0.066 (-0.022 to +0.150) | +0.114 (+0.015 to +0.210) |
+| Others (90) | +0.250 (+0.048 to +0.494) | +0.142 (-0.028 to +0.288) | -0.108 (-0.311 to +0.088) |
+| CASTLE and relatives (180) | -0.012 (-0.074 to +0.083) | +0.097 (-0.007 to +0.194) | +0.108 (-0.014 to +0.217) |
+| New CWEs (80) | +0.151 (+0.004 to +0.364) | +0.064 (-0.039 to +0.165) | -0.087 (-0.228 to +0.022) |
+
+- N and C separate by kind of CWE. The checker costs 16 of its 20 lost bugs on the CWEs that sanitizers cannot observe, and helps F1 on the others.
+- The checker removes better than chance: the random filter, which removes the same 60 findings, has a median F1 of 0.430 (95% of draws from 0.385 to 0.474) against 0.511 for C. 1 draw of 1,000 does as well.
+- Without one CWE in turn, N minus C stays between +0.004 and +0.041 and its interval always includes 0. N minus E stays between +0.075 and +0.105, and its interval includes 0 only without CWE-835.
+
+Commands: those of the section above, `python -m harness.stats --compare $E $C --exclude-pilot` and `python scripts/no_checker_details.py`.
+
+Not done: step 5, the blind reading of 30 of the 81 false positives of N. The records are not published yet.
