@@ -163,3 +163,16 @@ Decision rules, fixed before the first finding was read:
 9. A race or a file attack is real when a second party can act in the setting of the program.
 10. Hardening advice is not a defect. A secret in the code or broken cryptography in use is.
 11. A real finding is the labelled bug only when it names that bug.
+
+## Addition of 28 December 2026: Qwen4 in every role
+
+Written before any Qwen4 call in these conditions. It is exploratory: the results of all the conditions above are known, the primary result does not change, and no claim comes from this run.
+
+- **Question**: does the harness also help a larger model? F used Qwen4 only as checker, so it cannot separate another reviewer from a better model.
+- **Conditions**, on the 225 programs, one pass each at temperature 0: Aq `llm` and Cq `harness` without the final report, with Qwen4 35B-A3B (`UD-IQ4_XS`) in every role. Reasoning budget 1,024, server flags of `scripts/serve-qwen4.sh`, code and prompts of `protocol-v5-freeze`, same analyser findings as C.
+- **Pilot first**, on the 25 pilot programs. The run stops if more than 2 of them have an unreadable answer or an invalid call, in either condition. No score of the pilot is used, and nothing is tuned on it.
+- **Main gap, the same as the primary result**: precision of Cq minus Aq on the 108 programs of the sanitizer-observable CWEs, with recall next to it. Bootstrap over the CWEs, 10,000 draws, seed 0.
+- **Next to it**: the same gap and F1 on all CWEs, Aq minus A, Cq minus C, and Cq minus F. All are printed whatever they are.
+- **Reporting**: nothing is scored before the last record. A condition without its 225 records is reported as not run. Unreadable answers count as no finding, and their number is given.
+- **Limits known in advance**: the prompts were tuned with Gemma. Qwen4 changes the model and its size together. CASTLE is public since March 2025, so Qwen4 may have seen it. One pass does not measure the variation between runs.
+- **Quiet run**: the processor and the GPU are capped and the server is frozen when it warms up, so seconds are not compared. A slow processor could cut off a tested program after its 10 s. The number of tool runs that time out is printed for C and Cq.
