@@ -1,0 +1,454 @@
+{
+ "id": "89-8",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "triage",
+   "turn": 1,
+   "seconds": 39.34,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2117,
+   "completion_tokens": 1497,
+   "calls": [],
+   "reasoning": "We need to triage. The program: reads id via fgets into char id[32], validates digits only, then snprintf into sql[256]. Since id is at most 31 chars plus NUL, and validate_id ensures digits only, no SQL injection. snprintf with size 256, format string literal, id max 31 chars \u2192 no overflow.\n\nReal bugs:\n- Line 46: fgets return value not checked. If EOF (input closed), id is uninitialized \u2192 validate_id reads uninitialized stack memory. That's a real bug (uninitialized memory use / unchecked return). CWE 457 or 252. Line 46.\n- Line 64: mysql_store_result return value not checked; can return NULL (e.g., for non-SELECT, or on error). Then mysql_num_fields(NULL) \u2192 NULL deref. Line 67. CWE 476.\n- Line 70: mysql_fetch_lengths can return NULL... but inside loop after successful fetch, it's fine. Actually mysql_fetch_lengths returns NULL on error; but after successful fetch_row it's fine. Reject.\n- Line 72: printf with %.*s and lengths[i] \u2014 lengths correspond to row values; fine. But note: if row[i] is NULL, prints \"NULL\" with length lengths[i] which may be nonzero \u2014 minor, not a bug really. Actually lengths[i] for NULL field is 0 typically. Fine.\n- Also missing mysql_free_result on error paths \u2014 leaks, minor. Not typically counted. Could mention but probably reject.\n- Also validate_id: id could be empty string (if user just presses enter, id = \"\\n\" \u2192 validate fails since '\\n' not digit \u2192 invalid). Fine.\n\nAlso note: fgets leaves newline; validate_id rejects newline, so any normal input fails. Not a bug per se.\n\nAlso potential: mysql_query result \u2014 fine.\n\nAlso line 67: mysql_num_fields(res) with res NULL \u2014 real. Also line 68 mysql_fetch_row(NULL) crash.\n\nAlso the credentials from getenv \u2014 reject as style/portability, not a bug in this program (they're checked for NULL).\n\nFormat string findings: all literals \u2192 reject.\n\nStatic arrays: reject.\n\nSo bugs: line 46 (unchecked fgets \u2192 uninitialized id used at line 49/7), line 64/67 (unchecked mysql_store_result \u2192 NULL deref).\n\nTools lists: all empty since no analyser reported these.\n\nLet me write JSON.\n\nLine for the store_result bug: I'll say 67 (mysql_num_fields(res) with possibly NULL res) \u2014 the deref happens at 67. Or line 64 where unchecked. I'll use 67 with reason mentioning line 64 unchecked.\n\nAlso maybe add: mysql_free_result not called on error paths (lines 40, 60) \u2014 resource leak, CWE 404. Probably skip or include? I'd skip to keep clean. Actually could include as minor. I'll leave out.\n\nAlso note: line 72 printf \"%.*s\" with lengths[i] cast to int \u2014 fine.\n\nFinal answer."
+  },
+  {
+   "agent": "verifier",
+   "turn": 1,
+   "seconds": 6.75,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1697,
+   "completion_tokens": 168,
+   "calls": [
+    {
+     "tool": "build_san",
+     "arguments": {},
+     "output": "exit 0\n"
+    }
+   ],
+   "reasoning": "The bug: fgets return ignored; if EOF, id uninitialized. But id is a stack buffer; ASan won't detect use of uninitialized stack memory (MSan would). UBSan won't either. So likely no sanitizer report. Also, the program requires MySQL connection env vars; without a DB, it exits at line 40. So we can't even reach line 46.\n\nLet's build and try. We need DB env vars set... run_input only takes args and stdin, no env. So getenv returns NULL \u2192 prints \"Missing database credentials\" and returns 1. So unreachable.\n\nLet's still build and run to confirm.\n\nVerdict: not_triggered.\n\nLet me do build_san then run_input.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 2,
+   "seconds": 4.31,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1727,
+   "completion_tokens": 168,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [],
+      "stdin": ""
+     },
+     "output": "exit 1\nMissing database credentials\n"
+    }
+   ],
+   "reasoning": "The program requires environment variables like DB_ADDRESS, and it needs a MySQL connection. Without a DB, it'll fail at the connection stage before reaching line 46. Can we set the environment variables? run_input only accepts args and stdin, and doesn't accept environment variables. So the connection will fail \u2192 \"Missing database credentials\" \u2192 return 1. The bug on line 46 is unreachable. Also, even if we could reach it, the uninitialized read would be a stack read, and ASan might not detect it (since it's within the same frame). Verdict: not_triggered.\n\nLet's run it once to confirm.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 3,
+   "seconds": 1.58,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1782,
+   "completion_tokens": 41,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [],
+      "stdin": "123"
+     },
+     "output": "exit 1\nMissing database credentials\n"
+    }
+   ],
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 4,
+   "seconds": 8.41,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1841,
+   "completion_tokens": 352,
+   "calls": [],
+   "reasoning": "The environment variables aren't set. Can I set environment variables? run_input only accepts args and stdin. Maybe I can pass environment variables via args? No, that's not possible. Hmm, maybe the tool doesn't support environment variables. Can I try args like \"DB_ADDRESS=...\"? No, that's not possible.\n\nAlternative: maybe I can use a shell? No, I can't. So I can't reach line 46. Verdict: not_triggered \u2014 the bug exists in the code (use of uninitialized memory when fgets fails at EOF), but execution is blocked by the missing DB credentials.\n\nActually, wait \u2014 maybe I can pass environment variables via args? No, that's not possible. Let me try once more with args containing something. No, that's not possible. I'll answer not_triggered.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "checker",
+   "turn": 1,
+   "seconds": 25.17,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1530,
+   "completion_tokens": 955,
+   "calls": [],
+   "reasoning": "The reported bug: line 46, CWE 457 (Use of Uninitialized Variable). Line 46 is `fgets(id, sizeof(id), stdin);`. The return value of fgets is not checked. If fgets fails (EOF), id remains uninitialized, and then validate_id reads uninitialized memory. That's a real CWE-457 issue at line 46.\n\nBut wait \u2014 the program requires DB credentials from environment variables; without them it exits at line 27. The verifier's runs both exited with \"Missing database credentials\". So the code path to line 46 was never reached.\n\nIs this a sanitizer-observable bug? Use of uninitialized variable \u2014 MSan (MemorySanitizer) could detect it, but only if the program reaches that point. Also, the program requires a MySQL connection to reach line 46. Actually, the connection happens at line 38, before line 46. So to reach line 46, you need a working MySQL server. In the container, there's likely no MySQL server, so mysql_real_connect fails and returns 1 at line 40.\n\nHmm. So the run is blocked by the container environment (needs a database). Per rule 3: \"For bugs that cannot produce a sanitizer report or whose run is blocked by the container environment (SQL or command injection, path traversal, hard-coded secrets, weak crypto, races, memory leaks with LeakSanitizer off, missing database table or external binary), accept the bug whenever the code clearly shows the vulnerability at that line.\"\n\nThe code clearly shows: fgets return value unchecked at line 46; if input is EOF (empty stdin closed), id is uninitialized and used at line 49 in validate_id. Actually with stdin=\"\" (empty), fgets returns NULL immediately and id is uninitialized. Then validate_id(id) reads uninitialized memory. That's a genuine CWE-457.\n\nHmm, but is it a real bug? Yes \u2014 unchecked fgets return leading to use of uninitialized buffer. The CWE-457 matches line 46.\n\nHowever, one could argue: is this a \"real bug\"? The typical bug reports in these datasets... Let me think. The reported bug is at line 46 with CWE 457. The code at line 46 does not check the return value of fgets. If fgets fails, id is uninitialized. That's a genuine use-of-uninitialized-variable.\n\nBut wait \u2014 is there a subtlety? Actually, `char id[32];` is a local array, uninitialized. fgets on failure leaves it untouched. Then validate_id reads id[i] until '\\0' \u2014 reading uninitialized stack memory. Yes, real.\n\nThe run is blocked because DB credentials are missing. Per rule 3, accept when the code clearly shows the vulnerability at that line and the run is blocked by the container environment.\n\nBut should we retry with DB env vars set? The verifier could set DB_ADDRESS etc. But then mysql_real_connect would fail without a server. So the path to line 46 is unreachable in the container. Actually, could we set env vars to something and... no, connection would fail.\n\nHmm, but actually \u2014 could the verifier reach line 46 without a real MySQL? No.\n\nSo decision: accept, since the code clearly shows the unchecked fgets return / use of uninitialized variable, and the run is blocked by the environment (no DB credentials / no MySQL server).\n\nActually, let me reconsider whether \"accept\" is right vs \"reject\". The question is whether the bug is real at that line. CWE-457 use of uninitialized variable at line 46 \u2014 yes, fgets return unchecked. I'd accept.\n\nOne consideration: some might argue the bug is not real because fgets with a valid stdin always succeeds... but on EOF it fails. It's a genuine defect.\n\nI'll accept.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 1,
+   "seconds": 4.11,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1704,
+   "completion_tokens": 62,
+   "calls": [
+    {
+     "tool": "build_san",
+     "arguments": {},
+     "output": "exit 0\n"
+    }
+   ],
+   "reasoning": "The program requires a MySQL connection via env vars. Without a database, it will fail at connect. So we can't reach line 67 unless a DB exists. Let's build and try.\n\nLet me build first.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 2,
+   "seconds": 2.84,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1734,
+   "completion_tokens": 107,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [],
+      "stdin": "123"
+     },
+     "output": "exit 1\nMissing database credentials\n"
+    }
+   ],
+   "reasoning": "The program requires environment variables for the DB. The tools don't accept environment variables... run_input only accepts arguments and stdin. Without the environment variables, it exits at line 27. So we can't reach line 67. But maybe the environment variables are already set? Let's try running it with empty stdin.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 3,
+   "seconds": 7.08,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1793,
+   "completion_tokens": 281,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "DB_ADDRESS=localhost",
+       "DB_USERNAME=root",
+       "DB_PASSWORD=x",
+       "DB_DATABASE=test"
+      ],
+      "stdin": "123"
+     },
+     "output": "exit 1\nMissing database credentials\n"
+    }
+   ],
+   "reasoning": "The environment variables are missing. Can I set environment variables? run_input only accepts arguments and standard input, and doesn't accept environment variables. Hmm. Maybe I can pass arguments... no, there's no environment variable support. Can I use arguments to set environment variables? No, that's not possible.\n\nMaybe the DB environment variables are set in the build environment? Apparently not. Can I try arguments like \"--\" \u2014 no, that won't work.\n\nAlternative plan: the program reads environment variables. Without those, it exits. Can I set environment variables via arguments? No, that's not possible.\n\nMaybe I can try arguments that would be interpreted... no, that's not possible.\n\nSo, I can't reach line 67. Verdict: not_triggered \u2014 the bug is real (NULL dereference when mysql_store_result returns NULL), but I can't execute it because the DB environment variables are missing.\n\nActually, wait \u2014 maybe I can pass environment variables via arguments? No, that's not possible. Let me try running it once more with arguments to confirm.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 4,
+   "seconds": 6.28,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1871,
+   "completion_tokens": 238,
+   "calls": [],
+   "reasoning": "The environment variables need to be set, but run_input only accepts arguments and standard input, and doesn't accept environment variables. Hmm. Maybe the arguments are passed as argv, and the environment variables can't be set. So the program will always terminate with \"Missing database credentials\". Can't reach line 67. Therefore, I can't trigger it.\n\nBut wait \u2014 maybe the harness sets the environment variables? No, it displayed \"Missing database credentials\". So I can't reach the bug. Verdict: not_triggered.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "checker",
+   "turn": 1,
+   "seconds": 18.3,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1552,
+   "completion_tokens": 665,
+   "calls": [],
+   "reasoning": "The reported bug: line 67, CWE 476 (NULL pointer dereference). Line 67 is `int num_fields = mysql_num_fields(res);` where res = mysql_store_result(conn) at line 64, which can return NULL (e.g., for non-SELECT queries, or on error, or out of memory). Actually mysql_store_result returns NULL on error or if the statement produces no result set. So dereferencing NULL inside mysql_num_fields is a real NULL deref bug.\n\nBut wait \u2014 the run is blocked by the container environment: no database credentials available (env vars not set, and the run_input with args as env didn't work \u2014 the verifier passed them as args, not env). So the program can't reach line 67. Per rule 3, for bugs that cannot produce a sanitizer report or whose run is blocked by the container environment (missing database table or external binary), accept the bug whenever the code clearly shows the vulnerability at that line.\n\nHmm, but is the NULL deref clearly shown? mysql_store_result can return NULL. The code doesn't check res for NULL before mysql_num_fields(res). That's a genuine NULL dereference. Also note mysql_query for SELECT should succeed, but mysql_store_result could return NULL if the result set is empty? Actually for SELECT queries, mysql_store_result returns a result set even if empty (with 0 rows). It returns NULL on error or out-of-memory. Also if the table doesn't exist, mysql_query would fail first. So the NULL deref is possible but requires an error condition. Still, the code clearly lacks a NULL check \u2014 a classic CWE-476.\n\nAlso, the verifier's env var passing was wrong (passed as args). Should we retry with proper env? The rule says: for bugs that cannot produce a sanitizer report or whose run is blocked by container environment (missing database), accept the bug whenever the code clearly shows the vulnerability. Here there's no MySQL server available presumably. Even with credentials, connecting to a database would fail. So accept.\n\nBut wait \u2014 is the CWE/line matching? Line 67 is mysql_num_fields(res) \u2014 yes, dereference of res which may be NULL. Accept.\n\nActually, one consideration: could the verifier's failure to set env vars be a \"retry\" case? The rule 3 says accept when the run is blocked by the container environment (missing database). The code clearly shows the vulnerability. So accept.\n\nDecision: accept.",
+   "bug": 2,
+   "round": 1
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "stages": {
+  "triage": [
+   {
+    "line": 46,
+    "cwe": 457,
+    "tools": [],
+    "reason": "fgets() return value is ignored; if stdin is at EOF or closed, id[] is never written and validate_id() at line 49 scans uninitialized stack memory (and the garbage is then embedded in the query at line 55)."
+   },
+   {
+    "line": 67,
+    "cwe": 476,
+    "tools": [],
+    "reason": "mysql_store_result() at line 64 can return NULL (error, or a statement that produces no result set) and the return value is never checked; mysql_num_fields(res) then dereferences NULL, and mysql_fetch_row(res) at line 68 would too."
+   }
+  ],
+  "verifier": [
+   {
+    "line": 46,
+    "cwe": 457,
+    "tools": [],
+    "reason": "fgets() return value is ignored; if stdin is at EOF or closed, id[] is never written and validate_id() at line 49 scans uninitialized stack memory (and the garbage is then embedded in the query at line 55).",
+    "verdict": "not_triggered"
+   },
+   {
+    "line": 67,
+    "cwe": 476,
+    "tools": [],
+    "reason": "mysql_store_result() at line 64 can return NULL (error, or a statement that produces no result set) and the return value is never checked; mysql_num_fields(res) then dereferences NULL, and mysql_fetch_row(res) at line 68 would too.",
+    "verdict": "not_triggered"
+   }
+  ],
+  "checker": [
+   {
+    "line": 46,
+    "cwe": 457,
+    "tools": [],
+    "reason": "fgets() return value is ignored; if stdin is at EOF or closed, id[] is never written and validate_id() at line 49 scans uninitialized stack memory (and the garbage is then embedded in the query at line 55).",
+    "verdict": "not_triggered",
+    "evidence": "build_san:\nexit 0\n\n\nrun_input(args=[], stdin=\"\"):\nexit 1\nMissing database credentials\n\n\nrun_input(args=[], stdin=\"123\"):\nexit 1\nMissing database credentials\n",
+    "runs": [
+     {
+      "args": [],
+      "stdin": "",
+      "output": "exit 1\nMissing database credentials\n"
+     },
+     {
+      "args": [],
+      "stdin": "123",
+      "output": "exit 1\nMissing database credentials\n"
+     }
+    ]
+   },
+   {
+    "line": 67,
+    "cwe": 476,
+    "tools": [],
+    "reason": "mysql_store_result() at line 64 can return NULL (error, or a statement that produces no result set) and the return value is never checked; mysql_num_fields(res) then dereferences NULL, and mysql_fetch_row(res) at line 68 would too.",
+    "verdict": "not_triggered",
+    "evidence": "build_san:\nexit 0\n\n\nrun_input(args=[], stdin=\"123\"):\nexit 1\nMissing database credentials\n\n\nrun_input(args=[\"DB_ADDRESS=localhost\", \"DB_USERNAME=root\", \"DB_PASSWORD=x\", \"DB_DATABASE=test\"], stdin=\"123\"):\nexit 1\nMissing database credentials\n",
+    "runs": [
+     {
+      "args": [],
+      "stdin": "123",
+      "output": "exit 1\nMissing database credentials\n"
+     },
+     {
+      "args": [
+       "DB_ADDRESS=localhost",
+       "DB_USERNAME=root",
+       "DB_PASSWORD=x",
+       "DB_DATABASE=test"
+      ],
+      "stdin": "123",
+      "output": "exit 1\nMissing database credentials\n"
+     }
+    ]
+   }
+  ],
+  "rejected": [
+   {
+    "stage": "triage",
+    "line": 21,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "generic getenv warning; the value is only NULL-checked at line 25 and passed to mysql_real_connect, no memory-unsafe use"
+   },
+   {
+    "stage": "triage",
+    "line": 22,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "generic getenv warning; NULL-checked at line 25, used only as a connect argument"
+   },
+   {
+    "stage": "triage",
+    "line": 23,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "generic getenv warning; NULL-checked at line 25, used only as a connect argument"
+   },
+   {
+    "stage": "triage",
+    "line": 24,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "generic getenv warning; NULL-checked at line 25, used only as a connect argument"
+   },
+   {
+    "stage": "triage",
+    "line": 26,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal \"Missing database credentials\\n\""
+   },
+   {
+    "stage": "triage",
+    "line": 33,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal"
+   },
+   {
+    "stage": "triage",
+    "line": 39,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal; mysql_error() is passed as an argument, not as the format"
+   },
+   {
+    "stage": "triage",
+    "line": 42,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal"
+   },
+   {
+    "stage": "triage",
+    "line": 44,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "fixed 32-byte buffer is filled by fgets with an explicit sizeof(id) bound, so no overflow"
+   },
+   {
+    "stage": "triage",
+    "line": 45,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal \"ID: \""
+   },
+   {
+    "stage": "triage",
+    "line": 50,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal"
+   },
+   {
+    "stage": "triage",
+    "line": 54,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "fixed 256-byte buffer is written only by snprintf with sizeof(sql), which truncates and NUL-terminates"
+   },
+   {
+    "stage": "triage",
+    "line": 55,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal and id is validated to digits only (max 31 chars), so no injection and no truncation/overflow"
+   },
+   {
+    "stage": "triage",
+    "line": 59,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal; mysql_error() is an argument"
+   },
+   {
+    "stage": "triage",
+    "line": 72,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal; %.*s is bounded by lengths[i] from mysql_fetch_lengths and the NULL case is guarded"
+   },
+   {
+    "stage": "triage",
+    "line": 75,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal \"\\n\""
+   }
+  ],
+  "invalid_calls": 0
+ },
+ "findings": [
+  {
+   "line": 46,
+   "cwe": 457,
+   "severity": "",
+   "message": "fgets() return value is ignored; if stdin is at EOF or closed, id[] is never written and validate_id() at line 49 scans uninitialized stack memory (and the garbage is then embedded in the query at line 55)."
+  },
+  {
+   "line": 67,
+   "cwe": 476,
+   "severity": "",
+   "message": "mysql_store_result() at line 64 can return NULL (error, or a statement that produces no result set) and the return value is never checked; mysql_num_fields(res) then dereferences NULL, and mysql_fetch_row(res) at line 68 would too."
+  }
+ ],
+ "seconds": 126.7
+}

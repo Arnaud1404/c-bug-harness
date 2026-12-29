@@ -1,0 +1,65 @@
+{
+ "id": "628-5",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 84.22,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 699,
+   "completion_tokens": 1501,
+   "calls": [],
+   "reasoning": "Let me analyze the code.\n\nThe main issue: `url_decode(decodedUrl, url)` \u2014 arguments swapped. The function signature is `url_decode(const char *src, char *dest)`. So src = decodedUrl (uninitialized... well, zero-initialized, so empty string), dest = url (a string literal, read-only memory). Writing to a string literal is undefined behavior \u2014 writing to read-only memory. Also the buffer size mismatch: decodedUrl is 1024 bytes, url is a literal.\n\nActually since decodedUrl is all zeros, the while loop `while (*src)` immediately terminates, then `*dest = '\\0'` writes to the string literal url \u2014 writing to read-only memory \u2192 crash / undefined behavior. That's a real bug.\n\nVulnerabilities:\n1. Line with `url_decode(decodedUrl, url);` \u2014 swapped arguments, writing to string literal (read-only memory). CWE-704 or CWE-676? Actually more like incorrect argument order leading to write to read-only memory. CWE-476? Hmm. Let's say CWE-704 (Incorrect Type Conversion or Cast) \u2014 not great. Maybe CWE-676 (Use of Potentially Dangerous Function)? Let's use CWE-704 or 0. I'd say CWE-704 incorrect type conversion... Actually the best fit might be CWE-476? No.\n\nLet me think: writing to a string literal is undefined behavior \u2014 could be classified as CWE-704 \"Incorrect Type Conversion or Cast\" or CWE-670 \"Always Incorrect Control Flow Execution\". Hmm. I'll use CWE-704.\n\n2. Buffer overflow potential: url_decode has no destination buffer size limit. If src is longer than dest buffer, overflow. CWE-120 / CWE-787. The function itself lacks bounds checking. Line: `void url_decode(const char *src, char *dest)` or the `*dest = *src;` lines. This is a genuine issue \u2014 no length parameter.\n\n3. `isxdigit(*(src + 1))` \u2014 passing a char that may be negative to isxdigit is undefined behavior (should cast to unsigned char). CWE-670? Actually passing negative value to isxdigit is UB. Line 17. This is a real, though minor, issue. CWE-670 incorrect control flow / CWE-476? I'd say CWE-670. Hmm, common classification: \"The value passed to isxdigit is not in the range of unsigned char or EOF\" \u2014 CWE-670.\n\n4. Also `isxdigit` reading `*(src+1)` and `*(src+2)` \u2014 if src+1 is the null terminator, isxdigit('\\0') is fine (0 is valid). If src+1 is the last char, src+2 reads past... no, src+2 would be the null terminator, which is fine. Actually if *src == '%' and it's the last character, src+1 is '\\0' and src+2 is beyond the null terminator \u2014 out of bounds read! Wait: string \"abc%\" \u2014 src points to '%', src+1 = '\\0', src+2 = one past the null terminator \u2192 out-of-bounds read. But short-circuit: `isxdigit(*(src+1))` is '\\0' \u2192 isxdigit(0) returns 0, so && short-circuits and doesn't evaluate src+2. So no OOB. Good \u2014 short circuit protects. Unless... isxdigit('\\0') is false, so short circuit. OK, safe.\n\n5. Missing null pointer checks \u2014 minor.\n\n6. The decoded output could contain XSS payload \u2014 but it's just printed. Not a vulnerability per se.\n\nLet me focus on the main ones:\n\n- Line 47: `url_decode(decodedUrl, url);` \u2014 swapped arguments \u2192 write to string literal (read-only memory), undefined behavior/crash. Also potential buffer overflow since decodedUrl (1024) is passed as src.\n\n- url_decode lacks bounds checking on dest \u2192 CWE-120 buffer overflow (classic buffer copy without checking size).\n\n- isxdigit with possibly negative char \u2192 UB.\n\nLet me count lines.\n\nLine 1: `#include <stdio.h>`\n2: `#include <ctype.h>`\n3: blank\n4: `int hex_to_int(char c) {`\n5: `    if (c >= '0' && c <= '9') {`\n6: `        return c - '0';`\n7: `    } else if (c >= 'a' && c <= 'f') {`\n8: `        return c - 'a' + 10;`\n9"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 47, \"cwe\": 704, \"message\": \"Arguments to url_decode() are swapped: the function is declared as url_decode(const char *src, char *dest) but is called as url_decode(decodedUrl, url). The source becomes the (empty) decodedUrl buffer and the destination becomes the string literal 'url', which resides in read-only memory. Writing through it is undefined behavior and typically causes a segmentation fault.\", \"line_content\": \"    url_decode(decodedUrl, url);\"},\n    {\"severity\": \"high\", \"line\": 14, \"cwe\": 120, \"message\": \"url_decode() has no destination buffer size parameter and performs no bounds checking while copying/decoding input. Any input longer than the destination buffer (e.g. decodedUrl[1024]) overflows it, and each '%XX' sequence expands to 1 byte while '+' expands to 1 byte, so the output size is not bounded by the caller. Use a size-limited API (e.g. strlcpy-style) and check remaining space.\", \"line_content\": \"void url_decode(const char *src, char *dest) {\"},\n    {\"severity\": \"medium\", \"line\": 17, \"cwe\": 670, \"message\": \"The char values from src are passed directly to isxdigit(). 'char' may be signed, so bytes >= 0x80 are passed as negative values other than EOF, which is undefined behavior for the ctype functions. Cast to unsigned char, e.g. isxdigit((unsigned char)*(src + 1)).\", \"line_content\": \"            if (isxdigit(*(src + 1)) && isxdigit(*(src + 2))) {\"},\n    {\"severity\": \"low\", \"line\": 14, \"cwe\": 476, \"message\": \"url_decode() dereferences both src and dest without validating that the pointers are non-NULL, which can lead to a NULL pointer dereference if the function is called with a NULL argument.\", \"line_content\": \"void url_decode(const char *src, char *dest) {\"}\n]\n```",
+ "findings": [
+  {
+   "line": 48,
+   "cwe": 704,
+   "severity": "high",
+   "message": "Arguments to url_decode() are swapped: the function is declared as url_decode(const char *src, char *dest) but is called as url_decode(decodedUrl, url). The source becomes the (empty) decodedUrl buffer and the destination becomes the string literal 'url', which resides in read-only memory. Writing through it is undefined behavior and typically causes a segmentation fault."
+  },
+  {
+   "line": 16,
+   "cwe": 120,
+   "severity": "high",
+   "message": "url_decode() has no destination buffer size parameter and performs no bounds checking while copying/decoding input. Any input longer than the destination buffer (e.g. decodedUrl[1024]) overflows it, and each '%XX' sequence expands to 1 byte while '+' expands to 1 byte, so the output size is not bounded by the caller. Use a size-limited API (e.g. strlcpy-style) and check remaining space."
+  },
+  {
+   "line": 19,
+   "cwe": 670,
+   "severity": "medium",
+   "message": "The char values from src are passed directly to isxdigit(). 'char' may be signed, so bytes >= 0x80 are passed as negative values other than EOF, which is undefined behavior for the ctype functions. Cast to unsigned char, e.g. isxdigit((unsigned char)*(src + 1))."
+  },
+  {
+   "line": 16,
+   "cwe": 476,
+   "severity": "low",
+   "message": "url_decode() dereferences both src and dest without validating that the pointers are non-NULL, which can lead to a NULL pointer dereference if the function is called with a NULL argument."
+  }
+ ],
+ "seconds": 84.22
+}

@@ -1,0 +1,83 @@
+{
+ "id": "770-2",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 100.16,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 909,
+   "completion_tokens": 1711,
+   "calls": [],
+   "reasoning": "Let me analyze the code for vulnerabilities.\n\n1. `socket()` return check: `== 0` should be `< 0`. socket() returns -1 on error, 0 is a valid fd (stdin). So error check is wrong \u2014 CWE-252 (Unchecked Return Value) / CWE-391. Line: `if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 0) {`\n\n2. Unrestricted file write / no authentication \u2014 the server accepts arbitrary connections and appends data to a file. Uncontrolled resource consumption / disk filling (CWE-400). Also arbitrary file write? The path is fixed, so not path traversal. But unauthenticated remote attacker can write unlimited data to output.txt \u2192 disk exhaustion DoS. CWE-400.\n\n3. File opened with 0644 permissions \u2014 world readable, sensitive data exposure? Possibly CWE-732.\n\n4. `write(file_fd, buffer, bytes_read) != bytes_read` \u2014 partial write not handled; write may return less than bytes_read without error. CWE-252/CWE-703. Actually it calls handle_error which exits \u2014 data loss. Medium/low.\n\n5. No signal handling for SIGCHLD \u2192 zombie processes (resource leak). CWE-404.\n\n6. `read()` return value not checked for errors (-1) \u2014 loop exits on error, treated as end. Minor.\n\n7. No limit on connection count \u2014 fork bomb / resource exhaustion. CWE-400.\n\n8. Missing `O_TRUNC`? Not a vuln.\n\n9. `memset(buffer, 0, BUFFER_SIZE)` fine.\n\n10. No bounds issue in buffer.\n\n11. `accept` reuses `address` struct \u2014 overwrites the bind address, but that's fine after bind. Actually it's a common bug but not a security issue.\n\n12. TOCTOU on file open? Not really.\n\n13. Missing check that `client_socket` is valid.\n\n14. Also, the file is opened without O_CLOEXEC \u2014 fd leak to child processes? Minor.\n\n15. Also, no `alarm`/timeout \u2014 slowloris DoS.\n\nLet me pick the most defensible ones:\n\n- socket() error check `== 0` instead of `< 0` \u2014 CWE-252, line ~62.\n- Unauthenticated remote attacker can write arbitrary data to file \u2192 disk exhaustion (CWE-400).\n- Unbounded fork per connection \u2192 resource exhaustion (CWE-400).\n- File created with 0644 world-readable permissions (CWE-732).\n- Partial write not handled (CWE-252 / CWE-703).\n- Zombie processes due to no SIGCHLD handling (CWE-404).\n- read() error not distinguished from EOF (CWE-391).\n\nI'll report a reasonable set. Let me count lines.\n\nLet me number lines:\n\n1: #include <stdio.h>\n2: #include <stdlib.h>\n3: #include <string.h>\n4: #include <unistd.h>\n5: #include <arpa/inet.h>\n6: #include <sys/socket.h>\n7: #include <fcntl.h>\n8: (blank)\n9: #define PORT 12345\n10: #define BUFFER_SIZE 2048\n11: #define FILE_PATH \"output.txt\"\n12: (blank)\n13: void handle_error(const char *msg) {\n14:     perror(msg);\n15:     exit(EXIT_FAILURE);\n16: }\n17: (blank)\n18: void handle_client(int client_socket) {\n19:     int file_fd;\n20:     char buffer[BUFFER_SIZE] = {0};\n21:     ssize_t bytes_read;\n22: (blank)\n23:     // Open file for appending\n24:     if ((file_fd = open(FILE_PATH, O_WRONLY | O_APPEND | O_CREAT, 0644)) < 0) {\n25:         handle_error(\"file open\");\n26:     }\n27: (blank)\n28:     // Read data from the socket and append to the file\n29:     while ((bytes_read = read(client_socket, buffer, BUFFER_SIZE)) > 0) {\n30:         if (write(file_fd, buffer, bytes_read) != bytes_read) {\n31:             handle_error(\"file write\");\n32:         }\n33:         memset(buffer, 0, BUFFER_SIZE);"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 62, \"cwe\": 252, \"message\": \"socket() error is checked with '== 0' instead of '< 0'. socket() returns -1 on failure (0 is a valid descriptor, e.g. stdin), so a failed socket creation is not detected and subsequent bind()/listen()/accept() calls operate on an invalid descriptor.\", \"line_content\": \"    if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 0) {\"},\n    {\"severity\": \"high\", \"line\": 29, \"cwe\": 400, \"message\": \"The server accepts unauthenticated connections and appends all received data to a fixed file with no size limit, rate limiting or quota. Any remote client can fill the disk (or exhaust other resources), causing a denial of service.\", \"line_content\": \"    while ((bytes_read = read(client_socket, buffer, BUFFER_SIZE)) > 0) {\"},\n    {\"severity\": \"medium\", \"line\": 80, \"cwe\": 400, \"message\": \"A new process is forked for every incoming connection with no limit on concurrent connections and no connection timeout, allowing a remote attacker to exhaust CPU/memory/process table resources (fork-bomb / slowloris style DoS).\", \"line_content\": \"        if ((pid = fork()) == 0) {\"},\n    {\"severity\": \"medium\", \"line\": 24, \"cwe\": 732, \"message\": \"The output file is created with mode 0644, making all data received from arbitrary network clients world-readable. A more restrictive mode (e.g. 0600) should be used.\", \"line_content\": \"    if ((file_fd = open(FILE_PATH, O_WRONLY | O_APPEND | O_CREAT, 0644)) < 0) {\"},\n    {\"severity\": \"medium\", \"line\": 30, \"cwe\": 703, \"message\": \"write() may legitimately return a short count (partial write) without an error; the code treats any value != bytes_read as fatal and aborts, silently losing data. The return value should be handled in a loop.\", \"line_content\": \"        if (write(file_fd, buffer, bytes_read) != bytes_read) {\"},\n    {\"severity\": \"low\", \"line\": 29, \"cwe\": 391, \"message\": \"read() return value is only tested with '> 0', so a -1 error (EINTR, socket error) is indistinguishable from EOF and the connection is silently terminated without error reporting or retry.\", \"line_content\": \"    while ((bytes_read = read(client_socket, buffer, BUFFER_SIZE)) > 0) {\"},\n    {\"severity\": \"low\", \"line\": 89, \"cwe\": 404, \"message\": \"No SIGCHLD handler / wait() is installed, so terminated child processes are never reaped and accumulate as zombies, leaking process table entries.\", \"line_content\": \"        close(client_socket); // Parent doesn't need the client socket\"}\n]\n```",
+ "findings": [
+  {
+   "line": 48,
+   "cwe": 252,
+   "severity": "high",
+   "message": "socket() error is checked with '== 0' instead of '< 0'. socket() returns -1 on failure (0 is a valid descriptor, e.g. stdin), so a failed socket creation is not detected and subsequent bind()/listen()/accept() calls operate on an invalid descriptor."
+  },
+  {
+   "line": 29,
+   "cwe": 400,
+   "severity": "high",
+   "message": "The server accepts unauthenticated connections and appends all received data to a fixed file with no size limit, rate limiting or quota. Any remote client can fill the disk (or exhaust other resources), causing a denial of service."
+  },
+  {
+   "line": 76,
+   "cwe": 400,
+   "severity": "medium",
+   "message": "A new process is forked for every incoming connection with no limit on concurrent connections and no connection timeout, allowing a remote attacker to exhaust CPU/memory/process table resources (fork-bomb / slowloris style DoS)."
+  },
+  {
+   "line": 24,
+   "cwe": 732,
+   "severity": "medium",
+   "message": "The output file is created with mode 0644, making all data received from arbitrary network clients world-readable. A more restrictive mode (e.g. 0600) should be used."
+  },
+  {
+   "line": 30,
+   "cwe": 703,
+   "severity": "medium",
+   "message": "write() may legitimately return a short count (partial write) without an error; the code treats any value != bytes_read as fatal and aborts, silently losing data. The return value should be handled in a loop."
+  },
+  {
+   "line": 29,
+   "cwe": 391,
+   "severity": "low",
+   "message": "read() return value is only tested with '> 0', so a -1 error (EINTR, socket error) is indistinguishable from EOF and the connection is silently terminated without error reporting or retry."
+  },
+  {
+   "line": 86,
+   "cwe": 404,
+   "severity": "low",
+   "message": "No SIGCHLD handler / wait() is installed, so terminated child processes are never reaped and accumulate as zombies, leaking process table entries."
+  }
+ ],
+ "seconds": 100.16
+}

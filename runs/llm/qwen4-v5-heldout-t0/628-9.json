@@ -1,0 +1,59 @@
+{
+ "id": "628-9",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 86.0,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 695,
+   "completion_tokens": 1436,
+   "calls": [],
+   "reasoning": "We need to analyze the code for vulnerabilities.\n\nThe code: url_decode with no destination buffer size limit. The destination buffer decodedUrl[1024]. The source URL is short, so no overflow in practice, but the function lacks bounds checking \u2014 a potential buffer overflow (CWE-788 / CWE-120). Typically reported as CWE-120 (buffer copy without checks) or CWE-788.\n\nAlso, `isxdigit` is called with a `char` argument which may be negative \u2014 passing negative value to isxdigit is undefined behavior (CWE-628 / CWE-687). Actually isxdigit with char that could be negative (other than EOF) is UB. That's a common finding.\n\nAlso, decoded URL is printed with %s \u2014 no format string issue since it's not user-controlled format.\n\nAnother issue: the decoded output could contain null bytes? No, hex decoding of %00 would produce a null byte in the middle, truncating the string. Actually `%00` decodes to '\\0' which would terminate the string early \u2014 potential null byte injection (CWE-158?). Hmm, that's a stretch but could be flagged. Actually the decoded value written is '\\0' and then dest++ continues, and later *dest = '\\0' at end. So the string would be truncated. That's a null byte injection issue. Might be a false positive risk.\n\nMain findings:\n1. Buffer overflow: url_decode writes to dest without bounds checking (line 14 / line 13). CWE-788 or CWE-120.\n2. isxdigit called with potentially negative char value (line 16). CWE-628? Actually CWE-687 \"Function Call with Incorrectly Specified Arguments\". Common in these datasets.\n\nLet me count lines.\n\nLine 1: #include <stdio.h>\nLine 2: #include <ctype.h>\nLine 3: (blank)\nLine 4: int hex_to_int(char c) {\nLine 5:     if (c >= '0' && c <= '9') {\nLine 6:         return c - '0';\nLine 7:     } else if (c >= 'a' && c <= 'f') {\nLine 8:         return c - 'a' + 10;\nLine 9:     } else if (c >= 'A' && c <= 'F') {\nLine 10:         return c - 'A' + 10;\nLine 11:     } else {\nLine 12:         return -1;\nLine 13:     }\nLine 14: }\nLine 15: (blank)\nLine 16: void url_decode(const char *src, char *dest) {\nLine 17:     while (*src) {\nLine 18:         if (*src == '%') {\nLine 19:             if (isxdigit(*(src + 1)) && isxdigit(*(src + 2))) {\nLine 20:                 // Decode the next two characters as a hex value\nLine 21:                 int high = hex_to_int(*(src + 1));\nLine 22:                 int low = hex_to_int(*(src + 2));\nLine 23:                 *dest = (char)(high * 16 + low);\nLine 24:                 src += 3;\nLine 25:             } else {\nLine 26:                 // Invalid encoding, copy the % as-is\nLine 27:                 *dest = *src;\nLine 28:                 src++;\nLine 29:             }\nLine 30:         } else if (*src == '+') {\nLine 31:             // Replace '+' with space\nLine 32:             *dest = ' ';\nLine 33:             src++;\nLine 34:         } else {\nLine 35:             // Copy other characters as-is\nLine 36:             *dest = *src;\nLine 37:             src++;\nLine 38:         }\nLine 39:         dest++;\nLine 40:     }\nLine 41:     *dest = '\\0';\nLine 42: }\nLine 43: (blank)\nLine 44: int main() {\nLine 45:     char* url = \"...\";\nLine 46:     char decodedUrl[1024];\nLine 47: (blank)\nLine 48:     url_decode(url, decodedUrl"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 16, \"cwe\": 120, \"message\": \"url_decode() writes to the destination buffer without any knowledge of its size or bounds checking. Every '%' escape, '+' and literal character is copied and dest is advanced, and a terminating NUL is written at line 41. If the caller passes a buffer smaller than the source string (or a source containing many characters), the write runs past the end of the buffer, causing a stack/heap buffer overflow. The destination size should be passed in and enforced.\", \"line_content\": \"void url_decode(const char *src, char *dest) {\"},\n    {\"severity\": \"medium\", \"line\": 19, \"cwe\": 687, \"message\": \"isxdigit() is called directly with a 'char' value. On platforms where char is signed, bytes >= 0x80 (or any negative value other than EOF) are passed as a negative argument, which is undefined behavior for the ctype functions (the argument must be representable as unsigned char or equal to EOF). Cast to unsigned char before calling isxdigit().\", \"line_content\": \"            if (isxdigit(*(src + 1)) && isxdigit(*(src + 2))) {\"},\n    {\"severity\": \"medium\", \"line\": 23, \"cwe\": 158, \"message\": \"Percent-decoded bytes are written into the destination without filtering, so an input such as \\\"%00\\\" places an embedded NUL byte in the middle of the output buffer. The resulting string is silently truncated when later used with string functions (e.g. printf(\\\"%s\\\", decodedUrl)), enabling null-byte injection / security-check bypass. Decoded control characters should be validated or escaped.\", \"line_content\": \"                *dest = (char)(high * 16 + low);\"}\n]\n```",
+ "findings": [
+  {
+   "line": 16,
+   "cwe": 120,
+   "severity": "high",
+   "message": "url_decode() writes to the destination buffer without any knowledge of its size or bounds checking. Every '%' escape, '+' and literal character is copied and dest is advanced, and a terminating NUL is written at line 41. If the caller passes a buffer smaller than the source string (or a source containing many characters), the write runs past the end of the buffer, causing a stack/heap buffer overflow. The destination size should be passed in and enforced."
+  },
+  {
+   "line": 19,
+   "cwe": 687,
+   "severity": "medium",
+   "message": "isxdigit() is called directly with a 'char' value. On platforms where char is signed, bytes >= 0x80 (or any negative value other than EOF) are passed as a negative argument, which is undefined behavior for the ctype functions (the argument must be representable as unsigned char or equal to EOF). Cast to unsigned char before calling isxdigit()."
+  },
+  {
+   "line": 23,
+   "cwe": 158,
+   "severity": "medium",
+   "message": "Percent-decoded bytes are written into the destination without filtering, so an input such as \"%00\" places an embedded NUL byte in the middle of the output buffer. The resulting string is silently truncated when later used with string functions (e.g. printf(\"%s\", decodedUrl)), enabling null-byte injection / security-check bypass. Decoded control characters should be validated or escaped."
+  }
+ ],
+ "seconds": 86.02
+}

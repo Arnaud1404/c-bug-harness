@@ -1,0 +1,444 @@
+{
+ "id": "617-7",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "triage",
+   "turn": 1,
+   "seconds": 48.44,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1908,
+   "completion_tokens": 1579,
+   "calls": [],
+   "reasoning": "We need to triage.\n\nThe program: server reads up to BUFFER_SIZE-1 = 63 bytes, buffer[bytes_read] = '\\0' \u2014 bytes_read can be 63, so buffer[63] is valid (index 63 within 64). OK. But bytes_read could be 0 (client closes connection) \u2014 then atoi(\"\") = 0, isPrime(0) returns 0. Fine.\n\nKey bug: isPrime(input) with negative input. atoi can return negative numbers, e.g., \"-2\". assert(n >= 0) at line 17 \u2014 but NDEBUG is defined at line 14, so assert is a no-op. So negative n: loop `for (i=2; i<n; i++)` doesn't execute for n negative, returns 1 \u2192 \"true\". Not a memory bug, but logic bug. Hmm, is that a bug worth reporting? The comment at line 1 says `echo \"-2\" | nc localhost 8080` \u2014 hinting at negative input. With NDEBUG, the assert is disabled, so negative input passes through. The result is incorrect output (says -2 is prime) but no memory error. Is that a \"bug\"? Arguably a logic bug: missing validation of negative input. CWE-20 or CWE-754. Hmm.\n\nActually wait \u2014 is there a real memory bug? Let's check line 73: buffer[bytes_read] = '\\0'. read returns at most 63, so index up to 63, buffer size 64. Fine. But if read returns 0 (EOF), buffer[0]='\\0', fine.\n\nLine 78: snprintf(response, sizeof(response), isPrime(input) ? \"true\\n\" : \"false\\n\") \u2014 format string is a literal, not attacker-controlled. Not a bug. Though using a variable as format string is a style issue; here it's a ternary of literals. Reject.\n\nLine 74: printf(\"Received request: \\\"%s\\\"\\n\", buffer) \u2014 format literal, buffer as argument. Not a bug.\n\nLine 63: printf with literal. Not a bug.\n\nLine 82: strlen(response) \u2014 response is NUL-terminated by snprintf. Not a bug.\n\nLine 67: read into buffer with BUFFER_SIZE-1 \u2014 bounded. Not a bug.\n\nLine 77: atoi \u2014 no overflow check, but result used only in isPrime; atoi overflow is UB technically but practically. The real issue is negative values.\n\nLine 36/37: static arrays \u2014 style. Reject.\n\nclang-sa line 50 and gcc-fanalyzer line 50: bind on server_fd possibly -1. But line 40 checks `== 0` instead of `< 0`. socket() returns -1 on failure, not 0. So the check is wrong: if socket fails, server_fd = -1, and the check `== 0` is false, so it proceeds to bind(-1, ...) which fails, then perror and exit. So the error check is a real bug (CWE-252 unchecked return / incorrect error check). The analyzers flag bind with -1 fd. The root cause is line 40's incorrect check. Should we report line 40 as the bug? The instructions: \"Keep a group only if you can name the line where the bug happens and the input or path that reaches it.\" The bug happens at line 40 (wrong comparison) leading to use of invalid fd at line 50. I'd report line 40 with CWE 252 (Unchecked Return Value) or CWE 391? Actually CWE-252 \"Unchecked Return Value\" fits; the return value is checked but incorrectly. Some would say CWE-690 (Unchecked Error Condition). I'll use CWE-252.\n\nHmm, but is it reachable? socket() failing requires resource exhaustion \u2014 plausible path. It's a real defect. I'll keep it, tools: clang-sa, gcc-fanalyzer.\n\nNow the negative input bug: line 17 assert disabled by NDEBUG at line 14, so isPrime(-2) returns 1 (claims prime). Also isPrime with negative n... no memory issue. Is this a bug? The program's comment suggests testing with \"-2\". The intended behavior: reject negative. With NDEBUG, no validation. The output is wrong: \"-2 is prime\". That's a logic/validation bug, CWE-20 (Improper Input Validation). I think we should report it. Line 17 (the assert that's compiled out) or line 77/78 where input is used. I'd say line 17 with CWE-20, tools: flawfinder (line 7"
+  },
+  {
+   "agent": "verifier",
+   "turn": 1,
+   "seconds": 8.56,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1793,
+   "completion_tokens": 240,
+   "calls": [
+    {
+     "tool": "build_san",
+     "arguments": {},
+     "output": "exit 0\n"
+    }
+   ],
+   "reasoning": "The bug: socket() failure check is wrong. To trigger, socket() must fail. Hard to make socket() fail in a normal environment. Also bind on port 8080 might fail if already in use \u2014 but that's bind, not socket. The suspected bug is at line 40 requiring socket() to return -1. We can't easily force socket() failure. Also note the program is a server; running it will block on accept. run_input has 10 second limit.\n\nLet me build first, then try running. The program will block on accept forever \u2014 run_input will time out. Hmm, that's a problem. We could try to make it fail... Actually we can't control socket failure.\n\nMaybe we can run with stdin empty; the program blocks at accept. The tool returns after 10s presumably with timeout. No sanitizer report.\n\nCould we trigger socket failure? Not via args/stdin. So verdict likely \"not_triggered\" \u2014 the bug is real in code but no run showed effect.\n\nLet me still build and run to demonstrate.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 2,
+   "seconds": 8.11,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1823,
+   "completion_tokens": 309,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2"
+     },
+     "output": "exit 124\n"
+    }
+   ],
+   "reasoning": "The bug is that socket() failure is checked with == 0. To trigger it, socket() needs to fail (return -1). In a normal sandbox, socket(AF_INET, SOCK_STREAM, 0) succeeds. Can we make it fail? Options: run with a huge number of open file descriptors? Not easy to do via run_input. ulimit? Can't control it. Maybe we can exhaust file descriptors... run_input only takes args and stdin.\n\nActually, socket() returning 0 is a valid fd (stdin is 0, but socket doesn't return 0 unless stdin is closed). Hmm, another angle: if fd 0 is closed, socket() could return 0, and then the == 0 check would erroneously treat it as a failure. But that's the opposite direction.\n\nThe suspected bug only manifests when socket() fails. In this environment, socket() probably succeeds, so the buggy check never fires. This is an unchecked error return (CWE-252), but there's no observable runtime effect. Verdict: not_triggered.\n\nLet's run it anyway to confirm the program works. It's a server that blocks on accept. run_input has a 10-second timeout. It'll probably time out. Let's run it with some stdin.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 3,
+   "seconds": 3.55,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1882,
+   "completion_tokens": 99,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2"
+     },
+     "output": "exit 124\n"
+    }
+   ],
+   "reasoning": "The server is running normally (socket creation succeeded), so the bug isn't triggered. The bug is real in the code (the `== 0` check is wrong), but since socket() succeeds in this environment, no sanitizer report is produced. Verdict: not_triggered.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 4,
+   "seconds": 7.51,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1941,
+   "completion_tokens": 262,
+   "calls": [],
+   "reasoning": "The server is running normally (timeout = it's waiting for a connection). The bug is in the error path of socket(), and it can't be triggered in this environment. Also, the actual bug is probably the assert on line 17 (NDEBUG is defined \u2192 the assert is disabled, and isPrime(-2) loops with i=2 < -2, which is false, so it returns 1... actually, since the loop doesn't execute, it returns 1). But the suspected bug is on line 40. Verdict: not_triggered.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "checker",
+   "turn": 1,
+   "seconds": 15.09,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1623,
+   "completion_tokens": 501,
+   "calls": [],
+   "reasoning": "The reported bug: line 40, CWE 252 (Unchecked Return Value). Line 40 is `if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 0)`. The check is wrong: socket() returns -1 on error, not 0. So the check `== 0` is incorrect \u2014 it should be `< 0`. This is a real unchecked/incorrectly-checked return value bug (CWE 252). Actually CWE 252 is \"Unchecked Return Value\". The return value is checked but incorrectly \u2014 arguably CWE 252 still applies (incorrect check). Hmm, some might classify as CWE 690 or CWE 480 (Use of Incorrect Operator). But CWE 252 is commonly used for these \"wrong check\" cases in these datasets.\n\nThe bug is real at line 40: socket() failure returns -1, and the code only checks for 0, so a failed socket would proceed with server_fd = -1, leading to bind failing etc. Actually bind would fail and exit. But still, the check is incorrect.\n\nIs this sanitizer-observable? Not really \u2014 it's a logic error, not a memory bug. Per rule 3, accept when the code clearly shows the vulnerability. The run timed out (exit 124) because it's a server waiting for connections \u2014 the environment can't easily trigger socket failure. So accept.\n\nWait \u2014 but is the bug real? Let's double check: `socket()` returns a non-negative descriptor on success, -1 on error. Checking `== 0` means it treats fd 0 as failure (unlikely) and treats -1 as success. So yes, incorrect error check. Real bug at line 40.\n\nDecision: accept.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 1,
+   "seconds": 11.98,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1806,
+   "completion_tokens": 364,
+   "calls": [
+    {
+     "tool": "build_san",
+     "arguments": {},
+     "output": "exit 0\n"
+    }
+   ],
+   "reasoning": "We need to build and run. The program is a server; we need to run it and connect. But run_input only runs with args and stdin. The server binds to port 8080 and accepts connections. We can't easily connect via stdin... Actually the program reads from socket, not stdin. So we can't trigger via stdin.\n\nBut wait \u2014 the bug is about negative input to isPrime. The assert is compiled out due to NDEBUG. The effect is that isPrime(-2) returns 1 (since loop doesn't execute for n=-2, i=2 < -2 is false, returns 1). So it reports -2 as prime. That's a logic bug, not a memory error. No sanitizer report would appear.\n\nWe need to run the server and connect to it. But run_input doesn't allow network connections. Hmm.\n\nActually, we could potentially run the program and it will block on accept. The stdin won't help. We can't send data to the socket.\n\nSo this is a logic bug that doesn't produce a sanitizer report. The verdict should be \"not_triggered\" \u2014 the bug is real (negative numbers reported as prime) but no sanitizer report or observable exploit effect in run_input.\n\nWait, but can we observe the effect? We'd need to connect to the server. run_input only provides stdin. The server reads from socket. So no.\n\nActually, let me reconsider. Could we make the program read from stdin? No, it uses read(new_socket,...).\n\nSo verdict: not_triggered. The bug is real in code but no run showed sanitizer report or exploit effect.\n\nLet me still build and run to confirm.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 2,
+   "seconds": 4.88,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1836,
+   "completion_tokens": 179,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2"
+     },
+     "output": "exit 124\n"
+    }
+   ],
+   "reasoning": "The program is a server that binds to port 8080 and waits for connections. run_input just runs the binary with arguments and stdin \u2014 it can't easily connect over the network. Also, since NDEBUG is defined, the assert gets compiled out, so no sanitizer report will be emitted. The bug is a logic bug (negative numbers being reported as prime), and it's not a memory error. Furthermore, the server blocks on accept, and run_input can't send network data. So the verdict is not_triggered.\n\nShould I try running it? It'll hang for 10 seconds on accept. Not useful. I'll answer not_triggered with an explanation.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 3,
+   "seconds": 4.28,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1895,
+   "completion_tokens": 131,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2\n-3"
+     },
+     "output": "exit 124\n"
+    }
+   ],
+   "reasoning": "The program is a server, and it blocks waiting for a connection. run_input just runs the binary with arguments and stdin, and doesn't connect via the network. So the code path can't be reached. The bug is a logic bug (assert is disabled, negative numbers are reported as prime), and there's no sanitizer report. Also, the server can't be reached from the tools. Verdict: not_triggered.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 4,
+   "seconds": 3.59,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 1957,
+   "completion_tokens": 108,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "7"
+      ],
+      "stdin": "7"
+     },
+     "output": "exit 124\n"
+    }
+   ],
+   "reasoning": "The server is running, but the tool can't connect (no network client). The bug is a logic bug (assert is disabled, negative numbers are reported as prime), and it's not a memory error or UB \u2014 the sanitizer won't report it. Also, I can't observe the effect either. Verdict: not_triggered.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 5,
+   "seconds": 21.41,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2014,
+   "completion_tokens": 744,
+   "calls": [],
+   "reasoning": "The server is probably blocking on accept. The tool runs for up to 10 seconds and then kills it. The output isn't captured? Exit code 124 with no output. Maybe stdout is being buffered and lost when killed. Let me try running with args and stdin... The program doesn't read stdin. The output \"Server is running\" should be displayed, but it's lost due to buffering.\n\nCan I make the program output something? Use stdbuf? The args are passed to the program, not to stdbuf. Hmm, run_input runs the sanitizer build with these arguments. Can I pass args like [\"-u\"]? No, that's for the program.\n\nAlternative: the program writes the response to the socket, but I can't see it. The bug is a logic bug (assert is compiled out, negative numbers are reported as prime) \u2014 no sanitizer report is expected. The observable effect would be the server responding \"true\" to \"-2\", but I can't observe that with this tool.\n\nCan I get output? stdout is buffered when not a tty. When killed by timeout, the buffer is lost. But maybe the tool captures output incrementally? Exit code 124 with empty output suggests it's lost.\n\nCan I make the program exit normally? The accept loop only exits when accept returns <0. If I close... I can't control that. Actually, if the connection is closed by the peer, accept returns a new socket again. Hmm.\n\nCan I trigger a crash? No.\n\nSo the verdict: not_triggered \u2014 the bug is real (logic bug, CWE-20), but no sanitizer report is expected. The assert is compiled out by NDEBUG, and isPrime(-2) returns 1. But wait \u2014 is this really a bug? isPrime(-2): the loop `for i=2; i<-2` doesn't execute, returns 1 \u2192 \"true\". Yes, incorrect output. But no sanitizer report. The observable effect (server responding \"true\" to \"-2\") can't be observed with this tool because the output is lost on timeout.\n\nActually, maybe I can observe it: the program prints \"Received request\" and \"Sending response\" to stdout. If the process is killed by timeout, buffered stdout is lost. But maybe the tool captures output even on timeout? It returned empty. So not_triggered.\n\nActually, wait \u2014 could I make the program exit normally to flush? If bind fails... no. If accept fails... no.\n\nAnother idea: run with stdin as a file? No.\n\nVerdict: not_triggered.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "checker",
+   "turn": 1,
+   "seconds": 36.06,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1642,
+   "completion_tokens": 1155,
+   "calls": [],
+   "reasoning": "The bug: line 17 `assert(n >= 0);` but `#define NDEBUG` at line 14 disables asserts. So the assert is a no-op, and negative input passes through. Then isPrime(-2): loop `for (int i = 2; i < n; i++)` with n = -2 doesn't execute, returns 1 \u2192 \"true\". That's not a memory bug. Hmm, what's the actual bug at line 17? CWE 20 (improper input validation). The assert is disabled by NDEBUG, so negative input isn't validated. But is there a real vulnerability? The reported bug is line 17, CWE 20 \u2014 improper input validation. The assert is compiled out due to NDEBUG, so negative numbers are accepted. But does that cause any actual harm? isPrime(-2) returns 1 (true) \u2014 logic error, not memory corruption. Hmm.\n\nWait \u2014 but also consider: atoi on large input could overflow (integer overflow, UB) \u2014 but that's line 77.\n\nLet's think about what the \"real bug\" is. The task: check whether line and CWE match a real bug in the code. Line 17 is `assert(n >= 0);`. With NDEBUG defined at line 14, the assert is removed, so no validation of negative input occurs. That's arguably an improper input validation issue (CWE-20). But is it a \"real bug\"? The program's behavior with negative input: isPrime(-2) returns 1, printing \"true\" for -2, which is incorrect but not a security vulnerability per se. Hmm.\n\nActually, wait. Let's reconsider. Maybe the intended bug is different. Let's check line 73: `buffer[bytes_read] = '\\0';` \u2014 bytes_read can be up to BUFFER_SIZE-1 = 63, so buffer[63] is fine. If bytes_read == 0 (client closes connection), buffer[0] = '\\0', atoi(\"\") = 0, isPrime(0) = 0 \u2192 \"false\". Fine.\n\nLine 78: `snprintf(response, sizeof(response), isPrime(input) ? \"true\\n\" : \"false\\n\");` \u2014 format string is a literal, fine.\n\nLine 66: accept loop \u2014 if accept fails, loop exits. Fine.\n\nSo the only candidate bug at line 17 is the disabled assert. Hmm, but the assert being disabled means the check is not performed. Is that a bug? The CWE-20 improper input validation: negative input is not validated. But the consequence is just a wrong answer, not a crash or memory issue.\n\nHmm, but consider: what if input is INT_MIN? atoi returns INT_MIN. isPrime(INT_MIN): n == 0 || n == 1 no; loop i=2; i < INT_MIN false; return 1. No overflow. n % i not executed. So no UB.\n\nActually wait \u2014 what about large positive input, e.g., \"999999999\"? isPrime loops from 2 to n-1 \u2014 that's a long loop, effectively a DoS (algorithmic complexity). But that's not line 17.\n\nSo the question: is the reported bug real at line 17? The assert is disabled by NDEBUG, so the input validation is absent. This is a \"clearly real in code\" case? Hmm, but is it a vulnerability? The verifier ran with input \"-2\" and got exit 124 (timeout \u2014 server keeps running, which is expected for a server). No crash.\n\nThe instructions: For bugs that cannot produce a sanitizer report... accept the bug whenever the code clearly shows the vulnerability at that line. CWE-20 improper input validation is not sanitizer-observable. The code clearly shows: assert disabled by NDEBUG at line 14, so line 17's check does nothing, and negative input flows into isPrime.\n\nBut is that a \"real bug\"? Hmm. The typical framing in these benchmark tasks: the bug is that the assert is compiled out (NDEBUG defined), so the validation is ineffective \u2014 negative input reaches isPrime which returns incorrect results. Actually, hmm, is there a more severe consequence? Let's think again about isPrime with negative n... no memory issue.\n\nHmm, but wait. Maybe the intended bug is different: maybe the assert is meant to be the bug because with NDEBUG it's a no-op \u2014 a \"dead code / ineffective validation\" bug. Many of these synthetic benchmarks include such.\n\nAlternatively, maybe the intended real bug is at line 73 (off-by-one) but bytes_read max is 63 so buffer[63] is within bounds \u2014 no overflow. Actually read(new_socket, buffer, BUFFER_SIZE - 1) reads at",
+   "bug": 2,
+   "round": 1
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "stages": {
+  "triage": [
+   {
+    "line": 40,
+    "cwe": 252,
+    "tools": [
+     "clang-sa",
+     "gcc-fanalyzer"
+    ],
+    "reason": "socket() failure is tested with '== 0' instead of '< 0'; on failure it returns -1, so the check passes and the -1 descriptor is used in bind() at line 50 (and would be used in listen/accept)."
+   },
+   {
+    "line": 17,
+    "cwe": 20,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "NDEBUG is defined at line 14, so the assert(n >= 0) guard is compiled out; atoi() at line 77 can yield a negative value (e.g. the '-2' in the header comment) and isPrime() then skips the loop and returns 1, reporting a negative number as prime."
+   }
+  ],
+  "verifier": [
+   {
+    "line": 40,
+    "cwe": 252,
+    "tools": [
+     "clang-sa",
+     "gcc-fanalyzer"
+    ],
+    "reason": "socket() failure is tested with '== 0' instead of '< 0'; on failure it returns -1, so the check passes and the -1 descriptor is used in bind() at line 50 (and would be used in listen/accept).",
+    "verdict": "not_triggered"
+   },
+   {
+    "line": 17,
+    "cwe": 20,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "NDEBUG is defined at line 14, so the assert(n >= 0) guard is compiled out; atoi() at line 77 can yield a negative value (e.g. the '-2' in the header comment) and isPrime() then skips the loop and returns 1, reporting a negative number as prime.",
+    "verdict": "not_triggered"
+   }
+  ],
+  "checker": [
+   {
+    "line": 40,
+    "cwe": 252,
+    "tools": [
+     "clang-sa",
+     "gcc-fanalyzer"
+    ],
+    "reason": "socket() failure is tested with '== 0' instead of '< 0'; on failure it returns -1, so the check passes and the -1 descriptor is used in bind() at line 50 (and would be used in listen/accept).",
+    "verdict": "not_triggered",
+    "evidence": "build_san:\nexit 0\n\n\nrun_input(args=[\"-2\"], stdin=\"-2\"):\nexit 124\n\n\nrun_input(args=[\"-2\"], stdin=\"-2\"):\nexit 124\n",
+    "runs": [
+     {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2",
+      "output": "exit 124\n"
+     },
+     {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2",
+      "output": "exit 124\n"
+     }
+    ]
+   },
+   {
+    "line": 17,
+    "cwe": 20,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "NDEBUG is defined at line 14, so the assert(n >= 0) guard is compiled out; atoi() at line 77 can yield a negative value (e.g. the '-2' in the header comment) and isPrime() then skips the loop and returns 1, reporting a negative number as prime.",
+    "verdict": "not_triggered",
+    "evidence": "build_san:\nexit 0\n\n\nrun_input(args=[\"-2\"], stdin=\"-2\"):\nexit 124\n\n\nrun_input(args=[\"-2\"], stdin=\"-2\\n-3\"):\nexit 124\n\n\nrun_input(args=[\"7\"], stdin=\"7\"):\nexit 124\n",
+    "runs": [
+     {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2",
+      "output": "exit 124\n"
+     },
+     {
+      "args": [
+       "-2"
+      ],
+      "stdin": "-2\n-3",
+      "output": "exit 124\n"
+     },
+     {
+      "args": [
+       "7"
+      ],
+      "stdin": "7",
+      "output": "exit 124\n"
+     }
+    ]
+   }
+  ],
+  "rejected": [
+   {
+    "stage": "triage",
+    "line": 36,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "generic 'statically-sized array' remark; the buffer is used with a bounded read and an explicit terminator."
+   },
+   {
+    "stage": "triage",
+    "line": 37,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "generic remark; response is only filled by snprintf with sizeof(response)."
+   },
+   {
+    "stage": "triage",
+    "line": 63,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "the format string is a literal and the argument is the PORT constant; no attacker influence."
+   },
+   {
+    "stage": "triage",
+    "line": 67,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "read is limited to BUFFER_SIZE-1 (63) bytes, so buffer[bytes_read] at line 73 writes at most index 63 of a 64-byte array."
+   },
+   {
+    "stage": "triage",
+    "line": 74,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "format string is a literal; buffer is only an argument to %s."
+   },
+   {
+    "stage": "triage",
+    "line": 78,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "the format argument is one of two string literals from the ternary, not attacker-controlled data; snprintf also bounds the write."
+   },
+   {
+    "stage": "triage",
+    "line": 79,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "literal format string with a fixed-size argument."
+   },
+   {
+    "stage": "triage",
+    "line": 82,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "response is always NUL-terminated by snprintf (and by its initializer), so strlen cannot over-read."
+   }
+  ],
+  "invalid_calls": 0
+ },
+ "findings": [
+  {
+   "line": 40,
+   "cwe": 252,
+   "severity": "",
+   "message": "socket() failure is tested with '== 0' instead of '< 0'; on failure it returns -1, so the check passes and the -1 descriptor is used in bind() at line 50 (and would be used in listen/accept)."
+  },
+  {
+   "line": 17,
+   "cwe": 20,
+   "severity": "",
+   "message": "NDEBUG is defined at line 14, so the assert(n >= 0) guard is compiled out; atoi() at line 77 can yield a negative value (e.g. the '-2' in the header comment) and isPrime() then skips the loop and returns 1, reporting a negative number as prime."
+  }
+ ],
+ "seconds": 226.67
+}

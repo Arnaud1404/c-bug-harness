@@ -1,0 +1,418 @@
+{
+ "id": "89-9",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "triage",
+   "turn": 1,
+   "seconds": 48.33,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2665,
+   "completion_tokens": 1836,
+   "calls": [],
+   "reasoning": "We need to triage.\n\nLet's analyze the program for real bugs.\n\n1. Line 148: `res = mysql_use_result(conn);` \u2014 no NULL check. If it returns NULL, `mysql_fetch_row(NULL)` at line 150 dereferences NULL. Also line 155 `mysql_free_result(res)` with NULL \u2014 mysql_free_result handles NULL? Actually mysql_free_result(NULL) is safe (it checks). But mysql_fetch_row(NULL) would crash. Actually mysql_use_result can return NULL on error. This is a real potential NULL deref. But is it \"the input or path that reaches it\"? mysql_query succeeded, so use_result typically succeeds. Hmm. Many triage exercises would flag missing NULL check on mysql_use_result. Let's consider.\n\n2. Line 151: `row[1]`, `row[2]` \u2014 the query is `SELECT * FROM users WHERE firstname LIKE '%s'`. If the users table has fewer than 3 columns, row[1] and row[2] would be NULL, and printf(\"%s\", NULL) is UB. That's a potential issue but depends on schema. Hmm, this is a common finding. Actually more relevant: row[1] and row[2] could be NULL if the columns are NULL in the DB \u2014 printf(\"%s\", NULL) is UB. That's a real-ish bug but schema-dependent.\n\n3. Line 138: sprintf(query, fmtString, param_escaped) \u2014 buffer size is esclen + fmtlen + 1. The result is fmtString with %s replaced by param_escaped: length = fmtlen - 2 (for %s) + esclen, plus NUL. So esclen + fmtlen + 1 is enough. OK.\n\nBut wait: mysql_real_escape_string return value \u2014 esclen is size_t. If it fails, returns 0 (in newer versions) \u2014 fine.\n\n4. Line 109: `arglen > (SIZE_MAX / sizeof *param_escaped - 1) / 2` \u2014 param_escaped is uninitialized pointer but sizeof is fine. OK.\n\n5. Line 124: `esclen > SIZE_MAX / sizeof *query - fmtlen` \u2014 fine.\n\n6. Line 97/103: my_memset_s(password, 0, strlen(password)) \u2014 password is from strdup, NUL-terminated. Fine. But note: my_memset_s with strlen(password) doesn't clear the NUL terminator... minor. Not a bug per se. Actually it's a \"sensitive data not fully cleared\" issue \u2014 the last byte (NUL) remains. Minor.\n\n7. Line 51: `strtok(password, \"\\n\")` \u2014 return value ignored; fine, strtok modifies in place.\n\n8. Line 40: `ret = fgets(password, sizeof(password), stdin);` \u2014 ret points to password (stack buffer). Then at line 52 ret = strdup(password). If ret is NULL (fgets returns NULL on EOF/error), then ret stays NULL and password isn't cleared... Actually if ret is NULL, the block at 49 is skipped, so password isn't zeroed \u2014 but password contains nothing since fgets failed. Actually fgets on error may leave buffer unchanged (initialized to zeros). Fine.\n\nWait \u2014 but there's a subtle bug: if fgets returns NULL, ret is NULL, and main treats it as failure. Fine.\n\n9. Line 28: tcgetattr on stdin \u2014 if stdin isn't a terminal, returns error, returns NULL. Fine.\n\n10. Line 35-36: if tcsetattr fails, returns NULL without restoring... it failed so nothing to restore. Fine.\n\n11. Line 106: sign compare `i < argc` \u2014 i is unsigned int, argc is int. If argc is negative... not possible. Style/warning. Reject.\n\n12. Line 150: `while ((row = mysql_fetch_row(res)) != NULL)` \u2014 res could be NULL. Also, mysql_use_result inside a loop: each iteration calls mysql_use_result again after freeing. Fine.\n\n13. Potential memory leak: none significant.\n\n14. Line 121: mysql_real_escape_string with conn \u2014 fine.\n\n15. Line 138 sprintf: fmtString contains '%s' once. Fine.\n\n16. Hmm, what about `esclen` being the escaped length; mysql_real_escape_string writes at most 2*arglen+1 bytes. Buffer allocated 2*arglen+1. Fine.\n\n17. What about the case where mysql_real_escape_string fails and returns 0 but leaves param_escaped uninitialized? Then query would contain garbage... Actually if it returns 0, the string is set to \"\"?"
+  },
+  {
+   "agent": "verifier",
+   "turn": 1,
+   "seconds": 5.02,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2539,
+   "completion_tokens": 56,
+   "calls": [
+    {
+     "tool": "build_san",
+     "arguments": {},
+     "output": "exit 0\n"
+    }
+   ],
+   "reasoning": "We need to build and run. The program requires MySQL connection; likely no DB available, so mysql_real_connect fails and returns -1 before reaching line 150. Let's build first.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 2,
+   "seconds": 3.94,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2569,
+   "completion_tokens": 148,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "test"
+      ],
+      "stdin": "password\\n"
+     },
+     "output": "exit 255\n"
+    }
+   ],
+   "reasoning": "The program requires a MySQL connection. getpass_r reads from stdin via fgets. tcgetattr on stdin \u2014 if stdin is a pipe, tcgetattr fails and returns NULL \u2192 the program exits. So we need a TTY... run_input probably uses a pipe, so tcgetattr fails \u2192 returns NULL \u2192 exits with -1. Even if we could get past that, mysql_real_connect would fail without a DB server. So the NULL dereference at line 150 can't be reached. Let's run it and check.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 3,
+   "seconds": 5.61,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2627,
+   "completion_tokens": 204,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "test",
+       "x"
+      ],
+      "stdin": "root\\n"
+     },
+     "output": "exit 255\n"
+    }
+   ],
+   "reasoning": "Exit code 255, no output. Probably mysql_real_connect failed (no DB server), and it returned -1 at lines 94-101. So it never reaches line 150. Let me check if there's a MySQL server... exit code 255 = -1. Probably connection failure. Can't reach line 150 without a DB. Try again? The bug is a NULL dereference of res, but it can't be triggered without a running MySQL server. Verdict: not_triggered.\n\nLet me try once more to confirm the failure point \u2014 maybe I can check stderr. The output was empty. The program probably failed at mysql_real_connect. Without a DB server, I can't reach line 150.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 4,
+   "seconds": 7.11,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2688,
+   "completion_tokens": 255,
+   "calls": [],
+   "reasoning": "The program requires a MySQL server. Without a DB, mysql_real_connect fails and it exits before reaching line 150. The NULL dereference at line 150 only occurs when mysql_use_result fails after a successful connection \u2014 this requires a live MySQL server, which is not available. Therefore, no sanitizer report can be obtained. Verdict: not_triggered.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "checker",
+   "turn": 1,
+   "seconds": 20.27,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2361,
+   "completion_tokens": 714,
+   "calls": [],
+   "reasoning": "The reported bug: line 150, CWE 476 (NULL pointer dereference). Line 148: res = mysql_use_result(conn); which can return NULL if the query returned no result set or error. Then line 150 mysql_fetch_row(res) with res == NULL \u2192 NULL dereference. Actually mysql_fetch_row(NULL) would dereference NULL. So the bug is real in code: no check that res != NULL.\n\nBut is this a \"sanitizer-observable memory or UB bug\"? Null dereference is listed. However, the run is blocked by the container environment \u2014 there's no MySQL server available (exit 255 means mysql_real_connect failed presumably, or mysql_init failed). Actually exit 255... The program returns -1 in several paths. Exit 255 = -1. So the program exits early \u2014 likely mysql_real_connect fails because no MySQL server in container. So the run is blocked by the container environment (missing database / external service). Per rule 3, accept the bug whenever the code clearly shows the vulnerability at that line, even if no sanitizer report appeared.\n\nHmm, but is the NULL deref \"clearly\" there? mysql_use_result returns NULL on error. The code doesn't check. Also mysql_query error is checked. But mysql_use_result can still return NULL. Also note: if the query returns rows... Actually with mysql_query checked for error, mysql_use_result would generally succeed. But it can return NULL if the result set is empty? No \u2014 for SELECT, mysql_use_result returns a result set even if empty. Hmm. Actually mysql_use_result returns NULL if there are no results to retrieve (e.g., the statement produced no result set). Since mysql_query succeeded, for a SELECT there will be a result set. But there's a subtlety: mysql_use_result can fail with \"Commands out of sync\" etc.\n\nAlso, another consideration: the CWE 476 at line 150 \u2014 the dereference of res. This is a plausible real bug (missing NULL check). Many static analyzers flag this. Given the container has no MySQL server, the run cannot reach line 150. So per rule 3, accept.\n\nBut wait \u2014 is the bug \"clearly\" real? The code lacks a NULL check on res, which is a genuine defect. I'd accept.\n\nAlternatively, could argue retry with input... but the environment lacks MySQL, so retry is futile. The instruction says never retry if build failed; build succeeded. But rule 3 says accept when the run is blocked by container environment (missing database table or external binary). MySQL server missing \u2192 accept.\n\nDecision: accept.",
+   "bug": 1,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 1,
+   "seconds": 4.78,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2555,
+   "completion_tokens": 48,
+   "calls": [
+    {
+     "tool": "build_san",
+     "arguments": {},
+     "output": "exit 0\n"
+    }
+   ],
+   "reasoning": "We need to build and run. The program requires MySQL connection. Likely no DB available, so it will fail at mysql_real_connect. Let's build first.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 2,
+   "seconds": 2.2,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2585,
+   "completion_tokens": 78,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "test"
+      ],
+      "stdin": "password\\n"
+     },
+     "output": "exit 255\n"
+    }
+   ],
+   "reasoning": "The program requires a MySQL connection. Without a DB server, mysql_real_connect fails and it returns -1 before reaching line 151. Let's try running it anyway.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 3,
+   "seconds": 4.33,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2643,
+   "completion_tokens": 160,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "test"
+      ],
+      "stdin": "root\\n"
+     },
+     "output": "exit 255\n"
+    }
+   ],
+   "reasoning": "Exit code 255, no output. Probably mysql_real_connect failed (no DB server), and it returned -1 at line 100. Without a MySQL server, we can't reach line 151. Let me check the output \u2014 no output is shown. Maybe the prompt was output to stderr. Exit code 255 = -1. Probably the connection failed.\n\nCan we reach line 151? We'd need a running MySQL server with a bank database and a users table. Probably not available. Let me try again to confirm.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 4,
+   "seconds": 1.52,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "tool_calls",
+   "prompt_tokens": 2701,
+   "completion_tokens": 41,
+   "calls": [
+    {
+     "tool": "run_input",
+     "arguments": {
+      "args": [
+       "test"
+      ],
+      "stdin": "\"\""
+     },
+     "output": "exit 255\n"
+    }
+   ],
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "verifier",
+   "turn": 5,
+   "seconds": 5.25,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2758,
+   "completion_tokens": 206,
+   "calls": [],
+   "reasoning": "The program requires a MySQL connection. Without a DB, mysql_real_connect fails \u2192 returns -1 (exit 255). No sanitizer report. The bug (NULL passed to %s) is real in the code, but it can't be triggered without a database. Verdict: not_triggered.",
+   "bug": 2,
+   "round": 1
+  },
+  {
+   "agent": "checker",
+   "turn": 1,
+   "seconds": 32.34,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 2376,
+   "completion_tokens": 1196,
+   "calls": [],
+   "reasoning": "The bug reported: line 151, CWE 476 (NULL pointer dereference). Line 150-151: `res = mysql_use_result(conn);` then `while ((row = mysql_fetch_row(res)) != NULL) printf(\"%s %s\\n\", row[1], row[2]);`. mysql_use_result can return NULL on error (e.g., if query returned no result set, or error). Then mysql_fetch_row(NULL) would dereference NULL. Actually mysql_fetch_row checks... In libmysqlclient, mysql_fetch_row(MYSQL_RES *result) does `if(result == NULL) return NULL;`? Let me recall. Actually mysql_fetch_row in libmariadb: \n\n```c\nMYSQL_ROW STDCALL mysql_fetch_row(MYSQL_RES *result)\n{\n  unsigned int *lengths;\n  MYSQL_ROW row;\n  my_bool is_null;\n\n  if (!result || !(result->row & 1) || !result->data.cursor)\n    return NULL;\n  ...\n```\n\nHmm, in MariaDB's libmariadb, mysql_fetch_row does check `if (!result ...)`. Actually let me recall the actual source:\n\n```c\nMYSQL_ROW STDCALL mysql_fetch_row(MYSQL_RES *result)\n{\n  unsigned int *lengths;\n  MYSQL_ROW row;\n  my_bool is_null;\n\n  if (!result || !(result->row & 1) || !result->data.cursor)\n    return NULL;\n```\n\nHmm, I'm not 100% sure. In MySQL's libmysql, mysql_fetch_row:\n\n```c\nMYSQL_ROW STDCALL mysql_fetch_row(MYSQL_RES *result)\n{\n  uint *lengths;\n  MYSQL_ROW row;\n  my_bool is_null;\n\n  DBUG_ENTER(\"mysql_fetch_row\");\n  row= result->data.row;\n  lengths= result->lengths;\n  ...\n```\n\nThat would dereference NULL. Actually in MySQL 5.x, mysql_fetch_row does not check for NULL result. Hmm.\n\nBut also, row[1] and row[2] could be NULL if the columns are NULL \u2014 printf(\"%s\", NULL) is UB but glibc prints \"(null)\". Actually the more classic bug here: row[1] and row[2] may be NULL pointers if the DB columns are NULL, leading to NULL deref in printf. But that's not sanitizer-observable typically (glibc handles it).\n\nThe key question: is the reported bug real at line 151? The typical bug in this program (this looks like a Juliet-like or a real-world sample) \u2014 the missing NULL check on mysql_use_result return. Line 148 `res = mysql_use_result(conn);` and line 150 uses res without checking. The reported line is 151 though, which is the printf line. Hmm, the dereference of res happens at line 150 (mysql_fetch_row(res)). Line 151 is printf with row[1], row[2].\n\nHmm. But the reported bug line 151 with CWE 476 \u2014 NULL dereference. Which NULL? row[1] or row[2] could be NULL if the query returns rows with NULL values in those columns. printf(\"%s\", NULL) \u2014 technically UB but glibc prints \"(null)\". Actually, in the printf implementation, glibc handles NULL for %s by printing \"(null)\". So not a crash.\n\nAlternatively, the bug at line 151 could be considered as the dereference of res via mysql_fetch_row... but that's line 150.\n\nHmm, but the task says: \"Check three things: 1. The line and the CWE match a real bug in the code.\" For a NULL deref bug that requires a database (mysql_use_result returning NULL requires a DB connection failure or error), the container environment likely blocks it \u2014 the runs exit 255 (mysql_real_connect failed presumably, since no MySQL server). Actually wait \u2014 if mysql_real_connect fails, the program returns -1 at line 100, exit 255. So the program never reaches line 148. So the run is blocked by the container environment (no database). Per rule 3: \"For bugs that cannot produce a sanitizer report or whose run is blocked by the container environment (SQL or command injection, path traversal, hard-coded secrets, weak crypto, races, memory leaks with LeakSanitizer off, missing database table or external binary), accept the bug whenever the code clearly shows the vulnerability at that line.\"\n\nSo the question is whether the code clearly shows a NULL deref at line 151. Hmm.\n\nLet me think about what the \"real\" bug is in this program. This looks like it's from a dataset of real-world C programs with",
+   "bug": 2,
+   "round": 1
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "stages": {
+  "triage": [
+   {
+    "line": 150,
+    "cwe": 476,
+    "tools": [],
+    "reason": "res = mysql_use_result(conn) at line 148 is never checked for NULL; mysql_use_result returns NULL on error (e.g. connection dropped right after mysql_query), and mysql_fetch_row(res) then dereferences the NULL MYSQL_RES pointer. Reached with any argv[1] once the DB connection is accepted."
+   },
+   {
+    "line": 151,
+    "cwe": 476,
+    "tools": [],
+    "reason": "printf(\"%s %s\\n\", row[1], row[2]) passes the row fields straight to %s. The columns of the 'users' table can hold SQL NULL (or the table can have fewer than 3 columns), in which case row[1]/row[2] are NULL and %s on a NULL pointer is undefined behaviour. Reached for any matching row returned by the query."
+   }
+  ],
+  "verifier": [
+   {
+    "line": 150,
+    "cwe": 476,
+    "tools": [],
+    "reason": "res = mysql_use_result(conn) at line 148 is never checked for NULL; mysql_use_result returns NULL on error (e.g. connection dropped right after mysql_query), and mysql_fetch_row(res) then dereferences the NULL MYSQL_RES pointer. Reached with any argv[1] once the DB connection is accepted.",
+    "verdict": "not_triggered"
+   },
+   {
+    "line": 151,
+    "cwe": 476,
+    "tools": [],
+    "reason": "printf(\"%s %s\\n\", row[1], row[2]) passes the row fields straight to %s. The columns of the 'users' table can hold SQL NULL (or the table can have fewer than 3 columns), in which case row[1]/row[2] are NULL and %s on a NULL pointer is undefined behaviour. Reached for any matching row returned by the query.",
+    "verdict": "not_triggered"
+   }
+  ],
+  "checker": [
+   {
+    "line": 150,
+    "cwe": 476,
+    "tools": [],
+    "reason": "res = mysql_use_result(conn) at line 148 is never checked for NULL; mysql_use_result returns NULL on error (e.g. connection dropped right after mysql_query), and mysql_fetch_row(res) then dereferences the NULL MYSQL_RES pointer. Reached with any argv[1] once the DB connection is accepted.",
+    "verdict": "not_triggered",
+    "evidence": "build_san:\nexit 0\n\n\nrun_input(args=[\"test\"], stdin=\"password\\\\n\"):\nexit 255\n\n\nrun_input(args=[\"test\", \"x\"], stdin=\"root\\\\n\"):\nexit 255\n",
+    "runs": [
+     {
+      "args": [
+       "test"
+      ],
+      "stdin": "password\\n",
+      "output": "exit 255\n"
+     },
+     {
+      "args": [
+       "test",
+       "x"
+      ],
+      "stdin": "root\\n",
+      "output": "exit 255\n"
+     }
+    ]
+   }
+  ],
+  "rejected": [
+   {
+    "stage": "triage",
+    "line": 24,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "password[64] is only read through fgets(password, sizeof(password), ...) and cleared with sizeof(password); no write can exceed the array."
+   },
+   {
+    "stage": "triage",
+    "line": 39,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "fprintf(stderr, \"%s\", prompt) uses a literal format; prompt is passed as an argument, not as the format string."
+   },
+   {
+    "stage": "triage",
+    "line": 78,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "printf with a constant literal format string and no variadic arguments."
+   },
+   {
+    "stage": "triage",
+    "line": 97,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "password comes from strdup() in getpass_r, so it is always NUL-terminated; strlen cannot over-read."
+   },
+   {
+    "stage": "triage",
+    "line": 103,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "same strdup()'d, NUL-terminated buffer as line 97."
+   },
+   {
+    "stage": "triage",
+    "line": 108,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "argv[i] is a NUL-terminated argument supplied by exec(); strlen is safe here."
+   },
+   {
+    "stage": "triage",
+    "line": 123,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "fmtString is a string literal, guaranteed NUL-terminated."
+   },
+   {
+    "stage": "triage",
+    "line": 138,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "fmtString is a compile-time literal with exactly one %s; the destination is sized esclen+fmtlen+1, which is sufficient for the formatted result."
+   },
+   {
+    "stage": "triage",
+    "line": 151,
+    "tools": [
+     "flawfinder"
+    ],
+    "reason": "the format string is a literal; the attacker-controlled data is only an argument (the NULL-field issue is reported separately)."
+   },
+   {
+    "stage": "triage",
+    "line": 106,
+    "tools": [
+     "gcc-fanalyzer",
+     "gcc-fanalyzer-taint"
+    ],
+    "reason": "unsigned int i compared with int argc is a warning only; argc is always >= 1 here (checked at line 76), so the loop bound is correct."
+   },
+   {
+    "stage": "checker",
+    "round": 1,
+    "line": 151,
+    "cwe": 476,
+    "tools": [],
+    "reason": "Line 151 is the printf of row[1]/row[2]; the only plausible NULL dereference here is the unchecked mysql_use_result() return, which is dereferenced at line 150 (mysql_fetch_row(res)), not 151, and libmysql/libmariadb's mysql_fetch_row guards against a NULL result. The row pointers themselves come from a successful fetch and glibc prints NULL %s as \"(null)\", so no CWE-476 bug exists at the reported line. The real defects in this program (SQL injection via the LIKE '%s' format at line 138, hard-coded credentials at lines 67-69) are at different lines and carry different CWEs."
+   }
+  ],
+  "invalid_calls": 0
+ },
+ "findings": [
+  {
+   "line": 150,
+   "cwe": 476,
+   "severity": "",
+   "message": "res = mysql_use_result(conn) at line 148 is never checked for NULL; mysql_use_result returns NULL on error (e.g. connection dropped right after mysql_query), and mysql_fetch_row(res) then dereferences the NULL MYSQL_RES pointer. Reached with any argv[1] once the DB connection is accepted."
+  }
+ ],
+ "seconds": 143.91
+}

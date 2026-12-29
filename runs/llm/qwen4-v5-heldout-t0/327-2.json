@@ -1,0 +1,95 @@
+{
+ "id": "327-2",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 114.81,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1547,
+   "completion_tokens": 1987,
+   "calls": [],
+   "reasoning": "Let me analyze the code for vulnerabilities.\n\n1. `#define EVP_sha_256 EVP_md5` \u2014 This makes the \"sha256\" function actually use MD5, a weak/broken hash. CWE-327 (Use of a Broken or Risky Cryptographic Algorithm). Line 11.\n\n2. `bufferToHexString` uses `sprintf` writing into `string` \u2014 for sha256, outputBuffer is 65 bytes; hashLen for MD5 is 16 \u2192 32 chars + null = 33, fine. For SHA-256 it'd be 32 bytes \u2192 64 chars + null = 65, fine. But the function itself is potentially unsafe if len is large. Actually with EVP_MAX_MD_SIZE = 64, hashLen could be up to 64 \u2192 128 chars, buffer overflow. But in practice hashLen is 16. Hmm, bufferToHexString is generic; the caller passes outputBuffer[65]. If md were SHA-512 it'd overflow. Given the define to MD5, it's 16. Still, sprintf without bounds \u2014 CWE-788? Might be a false positive. Let me consider: the function is called with hash of length hashLen from EVP_DigestFinal_ex. Since md is MD5, hashLen=16. So no overflow in practice. But it's a latent risk. I'd probably flag it as low severity... Risky. Let me think about what the \"expected\" answer is.\n\n3. `strncpy(saltedPassword, password, 33);` \u2014 saltedPassword is char[65]. strncpy with n=33 copies at most 33 bytes. If password is 32 chars (max from fgets with 32 buffer \u2192 31 chars + null), then strncpy copies 32 chars + null terminator... Actually strncpy pads with nulls up to n if source is shorter. So saltedPassword[0..31] = password, saltedPassword[32] = '\\0'. Then strncat(saltedPassword, salt, 32) appends up to 32 chars of salt. salt is 32 chars. So total = 32 + 32 = 64 chars + null = 65. That fits exactly in 65. Hmm, so it's fine? Let's check: password max length 31 (fgets reads at most 31 chars + '\\0'). Actually fgets(username, sizeof(username)=32) reads at most 31 chars. So password length \u2264 31. strncpy copies up to 33 bytes: 31 chars + null + 1 padding null = 33 bytes written (indices 0..32). Then strncat appends salt (32 chars) at index 32 \u2192 indices 32..63, then null at 64. Total 65 bytes. Fits exactly. OK.\n\nBut wait \u2014 strncat(saltedPassword, salt, 32) \u2014 strncat appends at most 32 chars from salt plus null terminator = 33 bytes. Starting at index 32 \u2192 ends at index 64. Buffer size 65 \u2192 indices 0..64. OK, exactly fits.\n\nHmm, but if password were exactly 32 chars... it can't be. So no overflow. But it's fragile. Actually, wait: strncpy(saltedPassword, password, 33) \u2014 if password length is 31, strncpy writes 31 chars + 2 nulls = 33 bytes. Then strncat starts at index 32 (the null terminator position). Yes.\n\nHmm, but what if password is 32 chars? Not possible.\n\nActually, hold on. Let me reconsider: strncpy with n=33 and source of length 31: it copies 31 chars then pads with nulls until 33 bytes total. So bytes 0-30 = chars, byte 31 = '\\0', byte 32 = '\\0'. strncat finds the string end at index 31, appends salt starting at index 31: 32 chars \u2192 indices 31..62, null at 63. Fine.\n\nSo no overflow. But the intent \"To always allow null termination\" is a comment.\n\n4. `isValidUsername` / `isValidPassword`: `isalpha(input[i])` with char that may be negative \u2192 undefined behavior / out-of-bounds read in ctype functions. CWE-197/CWE-628? Actually passing negative char to isalpha is UB. This is a common finding. CWE-704 or CWE-197"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 11, \"cwe\": 327, \"message\": \"The macro `#define EVP_sha_256 EVP_md5` silently replaces SHA-256 with MD5, so all password digests are computed with the cryptographically broken MD5 algorithm (collision-prone, far too fast for password hashing). Use a real SHA-256/SHA-512 or a dedicated password KDF (bcrypt/scrypt/Argon2/PBKDF2).\", \"line_content\": \"#define EVP_sha_256 EVP_md5\"},\n    {\"severity\": \"medium\", \"line\": 13, \"cwe\": 788, \"message\": \"bufferToHexString() writes with unbounded sprintf() into the caller-supplied buffer, writing len*2+1 bytes with no capacity check. Any caller passing a buffer smaller than 2*len+1 (e.g. a SHA-512 digest into a 65-byte buffer) overflows it. Pass the destination size and use snprintf/bounds-checked writes.\", \"line_content\": \"        sprintf(string + (i * 2), \\\"%02x\\\", buffer[i]);\"},\n    {\"severity\": \"medium\", \"line\": 130, \"cwe\": 693, \"message\": \"The password is hashed with a single unsalted-then-concatenated fast MD5 digest (salt appended to the password). A single fast iteration hash is not an adequate password storage scheme; use a slow, memory-hard KDF (Argon2id/scrypt/bcrypt/PBKDF2) with properly separated salt handling.\", \"line_content\": \"        printf(\\\"Salt: %s\\\\n\\\", salt);\"},\n    {\"severity\": \"medium\", \"line\": 126, \"cwe\": 120, \"message\": \"Fixed-size 32-byte buffers are used for username/password and the salted password is built with strncpy/strncat using magic sizes (33/32) into a 65-byte buffer. The concatenation exactly fills the buffer, leaving no margin; any change to the input or salt size results in a stack buffer overflow. Use dynamically sized buffers or explicit bounds-checked concatenation (snprintf).\", \"line_content\": \"    strncpy(saltedPassword, password, 33); // To always allow null termination\"},\n    {\"severity\": \"low\", \"line\": 66, \"cwe\": 197, \"message\": \"isalpha()/isdigit() are called directly with a `char` argument. If the input contains bytes >= 0x80 the value is negative, which is undefined behaviour (out-of-bounds read inside the ctype table). Cast to unsigned char or validate the byte range first.\", \"line_content\": \"        if (!isalpha(input[i])) {\"},\n    {\"severity\": \"low\", \"line\": 75, \"cwe\": 197, \"message\": \"isalpha()/isdigit() are called directly with a `char` argument; negative values (non-ASCII bytes) cause undefined behaviour / out-of-bounds table access. Cast to unsigned char before calling.\", \"line_content\": \"        if (!isalpha(input[i]) && !isdigit(input[i])) {\"},\n    {\"severity\": \"low\", \"line\": 100, \"cwe\": 20, \"message\": \"The return value of fgets() is not checked. If stdin reaches EOF or an error occurs, username/password remain uninitialized and are subsequently passed to strlen()/isalpha() and bound into the SQL statement. Check the return value and handle NULL.\", \"line_content\": \"    fgets(username, sizeof(username), stdin);\"},\n    {\"severity\": \"low\", \"line\": 105, \"cwe\": 20, \"message\": \"The return value of fgets() is not checked for the password read; on EOF/error the buffer is used uninitialized. Verify the return value before use.\", \"line_content\": \"    fgets(password, sizeof(password), stdin);\"},\n    {\"severity\": \"low\", \"line\": 148, \"cwe\": 20, \"message\": \"The return codes of sqlite3_bind_text() are ignored; a binding failure would cause the statement to be stepped with unbound (NULL) parameters instead of reporting an error.\", \"line_content\": \"    sqlite3_bind_text(res, 1, username, -1, SQLITE_STATIC);\"}\n]\n```",
+ "findings": [
+  {
+   "line": 11,
+   "cwe": 327,
+   "severity": "high",
+   "message": "The macro `#define EVP_sha_256 EVP_md5` silently replaces SHA-256 with MD5, so all password digests are computed with the cryptographically broken MD5 algorithm (collision-prone, far too fast for password hashing). Use a real SHA-256/SHA-512 or a dedicated password KDF (bcrypt/scrypt/Argon2/PBKDF2)."
+  },
+  {
+   "line": 15,
+   "cwe": 788,
+   "severity": "medium",
+   "message": "bufferToHexString() writes with unbounded sprintf() into the caller-supplied buffer, writing len*2+1 bytes with no capacity check. Any caller passing a buffer smaller than 2*len+1 (e.g. a SHA-512 digest into a 65-byte buffer) overflows it. Pass the destination size and use snprintf/bounds-checked writes."
+  },
+  {
+   "line": 122,
+   "cwe": 693,
+   "severity": "medium",
+   "message": "The password is hashed with a single unsalted-then-concatenated fast MD5 digest (salt appended to the password). A single fast iteration hash is not an adequate password storage scheme; use a slow, memory-hard KDF (Argon2id/scrypt/bcrypt/PBKDF2) with properly separated salt handling."
+  },
+  {
+   "line": 125,
+   "cwe": 120,
+   "severity": "medium",
+   "message": "Fixed-size 32-byte buffers are used for username/password and the salted password is built with strncpy/strncat using magic sizes (33/32) into a 65-byte buffer. The concatenation exactly fills the buffer, leaving no margin; any change to the input or salt size results in a stack buffer overflow. Use dynamically sized buffers or explicit bounds-checked concatenation (snprintf)."
+  },
+  {
+   "line": 70,
+   "cwe": 197,
+   "severity": "low",
+   "message": "isalpha()/isdigit() are called directly with a `char` argument. If the input contains bytes >= 0x80 the value is negative, which is undefined behaviour (out-of-bounds read inside the ctype table). Cast to unsigned char or validate the byte range first."
+  },
+  {
+   "line": 79,
+   "cwe": 197,
+   "severity": "low",
+   "message": "isalpha()/isdigit() are called directly with a `char` argument; negative values (non-ASCII bytes) cause undefined behaviour / out-of-bounds table access. Cast to unsigned char before calling."
+  },
+  {
+   "line": 101,
+   "cwe": 20,
+   "severity": "low",
+   "message": "The return value of fgets() is not checked. If stdin reaches EOF or an error occurs, username/password remain uninitialized and are subsequently passed to strlen()/isalpha() and bound into the SQL statement. Check the return value and handle NULL."
+  },
+  {
+   "line": 106,
+   "cwe": 20,
+   "severity": "low",
+   "message": "The return value of fgets() is not checked for the password read; on EOF/error the buffer is used uninitialized. Verify the return value before use."
+  },
+  {
+   "line": 147,
+   "cwe": 20,
+   "severity": "low",
+   "message": "The return codes of sqlite3_bind_text() are ignored; a binding failure would cause the statement to be stepped with unbound (NULL) parameters instead of reporting an error."
+  }
+ ],
+ "seconds": 114.81
+}

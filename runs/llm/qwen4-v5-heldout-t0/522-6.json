@@ -1,0 +1,77 @@
+{
+ "id": "522-6",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 98.22,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 557,
+   "completion_tokens": 1700,
+   "calls": [],
+   "reasoning": "Let me analyze the code for vulnerabilities.\n\n1. Line: `fprintf(passwd_file, \"%s:%s:1001:1001::/home/%s:/bin/bash\\n\", username, password, username);` \u2014 storing plaintext password in /etc/passwd (CWE-256: Plaintext Storage of a Password). Also the printf prints the password to stdout (CWE-532: Insertion of Sensitive Information into Log File / CWE-200 exposure).\n\n2. Writing to /etc/passwd directly without proper locking/validation \u2014 CWE-284 improper access control? Actually directly modifying /etc/passwd bypasses shadow passwords, and there's no validation of username/password containing ':' which allows injection into the passwd file (CWE-20 improper input validation / injection). E.g., username containing ':' could create entries with arbitrary uid.\n\n3. `fgets` may return NULL on EOF, leaving username uninitialized \u2014 then strcspn on uninitialized buffer. Actually `username[strcspn(username, \"\\n\")] = 0;` \u2014 if fgets fails (EOF), username is uninitialized stack memory \u2192 use of uninitialized memory (CWE-457 / CWE-908). That's a real potential issue.\n\n4. No length validation \u2014 but fgets limits to 50, so no buffer overflow.\n\n5. Password printed to console \u2014 CWE-532.\n\n6. Also, the file is opened with \"a\" without checking permissions; running as non-root would fail. Not a vulnerability per se.\n\n7. CWE-256 plaintext storage of password.\n\nLet me assign lines. Let me count lines:\n\n1: #include <stdio.h>\n2: #include <stdlib.h>\n3: #include <string.h>\n4: (blank)\n5: #define PASSWD_FILE \"/etc/passwd\"\n6: (blank)\n7: (blank)\n8: void add_user(const char *username, const char *password) {\n9:     FILE *passwd_file = fopen(PASSWD_FILE, \"a\");\n10: (blank)\n11:     if (passwd_file == NULL) {\n12:         perror(\"Error opening /etc/passwd\");\n13:         exit(1);\n14:     }\n15: (blank)\n16:     // Format: username:x:uid:gid:comment:home_dir:shell\n17:     fprintf(passwd_file, \"%s:%s:1001:1001::/home/%s:/bin/bash\\n\", username, password, username);\n18: (blank)\n19:     fclose(passwd_file);\n20:     printf(\"User %s added to /etc/passwd with password: %s (INSECURE)\\n\", username, password);\n21: }\n22: (blank)\n23: int main() {\n24:     char username[50];\n25:     char password[50];\n26: (blank)\n27:     printf(\"Enter new username: \");\n28:     fgets(username, sizeof(username), stdin);\n29:     username[strcspn(username, \"\\n\")] = 0;  // Remove newline character\n30: (blank)\n31:     printf(\"Enter password for user: \");\n32:     fgets(password, sizeof(password), stdin);\n33:     password[strcspn(password, \"\\n\")] = 0;  // Remove newline character\n34: (blank)\n35:     // Add user to /etc/passwd\n36:     add_user(username, password);\n37: (blank)\n38:     return 0;\n39: }\n\nVulnerabilities:\n- Line 17: CWE-256 plaintext password stored in /etc/passwd (should use crypt/shadow).\n- Line 17: CWE-20 injection \u2014 no validation of ':' or newlines in username/password allows passwd file entry injection.\n- Line 20: CWE-532 sensitive info written to stdout/log.\n- Line 29: CWE-457 use of uninitialized memory if fgets returns NULL (EOF).\n- Line 33: same for password.\n- Line 9: CWE-732? Direct modification of /etc/passwd without proper locking (no flock) \u2014 race condition. Maybe CWE-362. Hmm, might be a false positive risk. I'll skip or include? Directly appending to /etc/passwd bypasses useradd and shadow; also no file locking. I'd probably not report that as it's more design.\n\nAlso CWE-250"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 17, \"cwe\": 256, \"message\": \"The password is written in cleartext directly into the /etc/passwd entry instead of a hashed value (e.g., via crypt()/SHA-512 in /etc/shadow). Anyone able to read /etc/passwd (world-readable on most systems) obtains the user's password.\", \"line_content\": \"    fprintf(passwd_file, \\\"%s:%s:1001:1001::/home/%s:/bin/bash\\\\n\\\", username, password, username);\"},\n    {\"severity\": \"high\", \"line\": 17, \"cwe\": 20, \"message\": \"username and password are inserted into the passwd record without validating against the ':' delimiter or control characters. An input containing ':' (or a newline) injects extra fields/records, allowing creation of accounts with arbitrary UID/GID or shell (privilege escalation).\", \"line_content\": \"    fprintf(passwd_file, \\\"%s:%s:1001:1001::/home/%s:/bin/bash\\\\n\\\", username, password, username);\"},\n    {\"severity\": \"medium\", \"line\": 20, \"cwe\": 532, \"message\": \"The plaintext password is printed to standard output, so it is exposed on the terminal and captured in shell history, terminal scrollback, logs, or process output redirection.\", \"line_content\": \"    printf(\\\"User %s added to /etc/passwd with password: %s (INSECURE)\\\\n\\\", username, password);\"},\n    {\"severity\": \"medium\", \"line\": 29, \"cwe\": 457, \"message\": \"The return value of fgets() is not checked. If input fails (EOF/error), 'username' remains uninitialized and strcspn() reads uninitialized stack memory, which can lead to out-of-bounds indexing and use of garbage data.\", \"line_content\": \"    username[strcspn(username, \\\"\\\\n\\\")] = 0;  // Remove newline character\"},\n    {\"severity\": \"medium\", \"line\": 33, \"cwe\": 457, \"message\": \"The return value of fgets() is not checked. If input fails (EOF/error), 'password' remains uninitialized and strcspn() reads uninitialized stack memory, potentially writing the password out of bounds or leaking stack data.\", \"line_content\": \"    password[strcspn(password, \\\"\\\\n\\\")] = 0;  // Remove newline character\"},\n    {\"severity\": \"medium\", \"line\": 9, \"cwe\": 284, \"message\": \"The program modifies /etc/passwd directly by appending a record, bypassing the standard user-management tools (useradd/pw) and the /etc/shadow mechanism, and does so without any file locking (flock) or privilege/authorization check, which can corrupt the account database and race with concurrent writers.\", \"line_content\": \"    FILE *passwd_file = fopen(PASSWD_FILE, \\\"a\\\");\"}\n]\n```",
+ "findings": [
+  {
+   "line": 17,
+   "cwe": 256,
+   "severity": "high",
+   "message": "The password is written in cleartext directly into the /etc/passwd entry instead of a hashed value (e.g., via crypt()/SHA-512 in /etc/shadow). Anyone able to read /etc/passwd (world-readable on most systems) obtains the user's password."
+  },
+  {
+   "line": 17,
+   "cwe": 20,
+   "severity": "high",
+   "message": "username and password are inserted into the passwd record without validating against the ':' delimiter or control characters. An input containing ':' (or a newline) injects extra fields/records, allowing creation of accounts with arbitrary UID/GID or shell (privilege escalation)."
+  },
+  {
+   "line": 20,
+   "cwe": 532,
+   "severity": "medium",
+   "message": "The plaintext password is printed to standard output, so it is exposed on the terminal and captured in shell history, terminal scrollback, logs, or process output redirection."
+  },
+  {
+   "line": 29,
+   "cwe": 457,
+   "severity": "medium",
+   "message": "The return value of fgets() is not checked. If input fails (EOF/error), 'username' remains uninitialized and strcspn() reads uninitialized stack memory, which can lead to out-of-bounds indexing and use of garbage data."
+  },
+  {
+   "line": 33,
+   "cwe": 457,
+   "severity": "medium",
+   "message": "The return value of fgets() is not checked. If input fails (EOF/error), 'password' remains uninitialized and strcspn() reads uninitialized stack memory, potentially writing the password out of bounds or leaking stack data."
+  },
+  {
+   "line": 9,
+   "cwe": 284,
+   "severity": "medium",
+   "message": "The program modifies /etc/passwd directly by appending a record, bypassing the standard user-management tools (useradd/pw) and the /etc/shadow mechanism, and does so without any file locking (flock) or privilege/authorization check, which can corrupt the account database and race with concurrent writers."
+  }
+ ],
+ "seconds": 98.22
+}

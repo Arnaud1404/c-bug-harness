@@ -1,0 +1,83 @@
+{
+ "id": "362-8",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 97.53,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 629,
+   "completion_tokens": 1692,
+   "calls": [],
+   "reasoning": "Let me analyze this code for vulnerabilities.\n\nKey issues:\n\n1. `signal_handler` calls `pthread_mutex_lock` \u2014 not async-signal-safe. Using non-async-signal-safe functions in a signal handler is undefined behavior. CWE-479 (Signal Handler Modifies Global Data / uses non-reentrant functions). Actually CWE-479 is \"Signal Handler from Signal Handler\". The appropriate CWE for calling non-async-signal-safe functions in a signal handler... CWE-479 \"Signal Handler from Signal Handler\" \u2014 hmm. There's also CWE-362 race condition. Let me think: MISRA/CERT FIO? Actually the common CWE for \"signal handler calls non-async-signal-safe function\" is CWE-479? Let me recall: CWE-479: \"Signal Handler from Signal Handler\" - The program contains a signal handler for a signal, which calls a function that raises the same signal. Hmm.\n\nActually there's a known CWE: \"Use of Non-Async-Signal-Safe Function in Signal Handler\" \u2014 I'm not sure it has a dedicated CWE. There's CWE-696? Hmm. Let me think about CWE-479 more. Actually I recall CWE-479 \"Signal Handler from Signal Handler\". There's also CWE-362 race condition.\n\nI'll report it as CWE-479 or CWE-362. Let's use CWE-479 with a message about non-async-signal-safe function.\n\n2. Deadlock potential: If the signal arrives while the thread holds the lock... Actually the main thread locks the mutex in the handler. If a signal arrives while the same thread holds the lock (non-recursive mutex), deadlock. In this code, main doesn't lock the mutex, but the sequencer threads do. Signals are delivered to arbitrary threads (any thread that doesn't block signals). So SIGUSR1 could be delivered to thread1 while it holds the lock \u2192 deadlock (self-deadlock on non-recursive mutex). CWE-479 / CWE-833 (Deadlock: Lockable Resource).\n\n3. `pthread_mutex_unlock(&lock)` is called unconditionally even if lock failed \u2014 unlocking a mutex not held by the calling thread is undefined behavior. CWE-667? Actually unlocking an unowned mutex \u2192 undefined behavior. CWE-416? Hmm. Let's say CWE-667 \"Improper Locking\". Actually there's CWE-832 \"Unlock of a Lock That Is Not Held\" \u2014 yes! CWE-832: \"Lock : Unlock of a Lock That Is Not Held\". That's a real CWE. So line 21 `pthread_mutex_unlock(&lock);` \u2014 CWE-832.\n\n4. `pthread_create` return values not checked \u2014 CWE-252 unchecked return value. Minor.\n\n5. `pthread_cancel` without cleanup handlers \u2014 the thread may be cancelled while holding the mutex, leaving it locked \u2192 resource leak / deadlock. CWE-404? Actually pthread_cancel with mutex held \u2192 mutex never unlocked. That's a real issue. CWE-703? Let's say CWE-404 \"Improper Resource Shutdown or Release\". Hmm, or CWE-1121? I'd report as CWE-404.\n\n6. `signal_flag` is `volatile sig_atomic_t` but accessed under mutex \u2014 that's fine actually. But the race: two threads both check signal_flag; only one increments. Actually the logic is fine-ish.\n\n7. `raise(SIGUSR1)` in main \u2014 raise() sends to the calling thread. Fine.\n\n8. Missing `pthread_detach`/error handling.\n\n9. `pthread_join` after `pthread_cancel` \u2014 fine.\n\n10. `pthread_mutex_destroy` after join \u2014 fine.\n\n11. Signal handler not using `sigaction` with SA_RESTART \u2014 minor.\n\n12. Potential infinite loop? No, sequence bounded.\n\n13. `printf` in signal handler? No, printf is in the sequencer, not handler. Good.\n\nLet me also consider: `signal()` return value unchecked.\n\nLet me count lines.\n\nLine 1: `#include <stdio.h>`\n2: `#include <stdlib.h>`\n3: `#include <pthread.h>`\n4: `#include <signal.h>`\n5: `#include <unistd.h>`\n6: (blank)\n7: `#define SEQUENCER_LIMIT 1000`\n8: blank\n9: `volatile sig_atomic_t signal_flag = 0;`\n10: `pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;`\n11: blank\n12: `void* signal_sequencer(void* arg) {`\n13: `    int sequence"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 27, \"cwe\": 479, \"message\": \"signal_handler() is a signal handler that calls pthread_mutex_lock()/pthread_mutex_unlock(), which are not async-signal-safe functions. Calling non-reentrant/non-async-signal-safe routines from a signal handler is undefined behavior and can corrupt the mutex state or deadlock.\", \"line_content\": \"void signal_handler(int sig) {\"},\n    {\"severity\": \"high\", \"line\": 28, \"cwe\": 833, \"message\": \"The signal handler locks the non-recursive global mutex 'lock'. SIGUSR1 can be delivered to either sequencer thread while it already owns 'lock' (it holds the lock between lines 15 and 21), causing self-deadlock of the process. Signal handlers must not acquire locks held by the interrupted code.\", \"line_content\": \"    if (pthread_mutex_lock(&lock) == 0) {\"},\n    {\"severity\": \"medium\", \"line\": 21, \"cwe\": 832, \"message\": \"pthread_mutex_unlock(&lock) is called unconditionally, even when pthread_mutex_lock() failed (the 'if' on line 15 was false). Unlocking a mutex that the calling thread does not own is undefined behavior and may corrupt the mutex or crash the program.\", \"line_content\": \"        pthread_mutex_unlock(&lock);\"},\n    {\"severity\": \"medium\", \"line\": 41, \"cwe\": 252, \"message\": \"Return value of pthread_create() is not checked. If thread creation fails, thread1/thread2 remain uninitialized and the subsequent pthread_cancel()/pthread_join() calls operate on invalid thread handles (undefined behavior).\", \"line_content\": \"    pthread_create(&thread1, NULL, signal_sequencer, NULL);\"},\n    {\"severity\": \"medium\", \"line\": 42, \"cwe\": 252, \"message\": \"Return value of pthread_create() is not checked. If thread creation fails, thread2 is uninitialized and is later passed to pthread_cancel()/pthread_join(), which is undefined behavior.\", \"line_content\": \"    pthread_create(&thread2, NULL, signal_sequencer, NULL);\"},\n    {\"severity\": \"medium\", \"line\": 50, \"cwe\": 404, \"message\": \"Threads are cancelled with pthread_cancel() while they may hold 'lock' (cancellation points exist inside the locked region, e.g. printf/usleep). No pthread_cleanup_push()/pthread_setcancelstate() protection is used, so the mutex can be left permanently locked and the thread resources are not released deterministically.\", \"line_content\": \"    pthread_cancel(thread1);\"},\n    {\"severity\": \"low\", \"line\": 38, \"cwe\": 252, \"message\": \"Return value of signal() is not checked; if signal handler registration fails, SIGUSR1 will terminate the process with its default disposition instead of being handled.\", \"line_content\": \"    signal(SIGUSR1, signal_handler);\"}\n]\n```",
+ "findings": [
+  {
+   "line": 28,
+   "cwe": 479,
+   "severity": "high",
+   "message": "signal_handler() is a signal handler that calls pthread_mutex_lock()/pthread_mutex_unlock(), which are not async-signal-safe functions. Calling non-reentrant/non-async-signal-safe routines from a signal handler is undefined behavior and can corrupt the mutex state or deadlock."
+  },
+  {
+   "line": 15,
+   "cwe": 833,
+   "severity": "high",
+   "message": "The signal handler locks the non-recursive global mutex 'lock'. SIGUSR1 can be delivered to either sequencer thread while it already owns 'lock' (it holds the lock between lines 15 and 21), causing self-deadlock of the process. Signal handlers must not acquire locks held by the interrupted code."
+  },
+  {
+   "line": 22,
+   "cwe": 832,
+   "severity": "medium",
+   "message": "pthread_mutex_unlock(&lock) is called unconditionally, even when pthread_mutex_lock() failed (the 'if' on line 15 was false). Unlocking a mutex that the calling thread does not own is undefined behavior and may corrupt the mutex or crash the program."
+  },
+  {
+   "line": 41,
+   "cwe": 252,
+   "severity": "medium",
+   "message": "Return value of pthread_create() is not checked. If thread creation fails, thread1/thread2 remain uninitialized and the subsequent pthread_cancel()/pthread_join() calls operate on invalid thread handles (undefined behavior)."
+  },
+  {
+   "line": 42,
+   "cwe": 252,
+   "severity": "medium",
+   "message": "Return value of pthread_create() is not checked. If thread creation fails, thread2 is uninitialized and is later passed to pthread_cancel()/pthread_join(), which is undefined behavior."
+  },
+  {
+   "line": 50,
+   "cwe": 404,
+   "severity": "medium",
+   "message": "Threads are cancelled with pthread_cancel() while they may hold 'lock' (cancellation points exist inside the locked region, e.g. printf/usleep). No pthread_cleanup_push()/pthread_setcancelstate() protection is used, so the mutex can be left permanently locked and the thread resources are not released deterministically."
+  },
+  {
+   "line": 39,
+   "cwe": 252,
+   "severity": "low",
+   "message": "Return value of signal() is not checked; if signal handler registration fails, SIGUSR1 will terminate the process with its default disposition instead of being handled."
+  }
+ ],
+ "seconds": 97.53
+}

@@ -1,0 +1,53 @@
+{
+ "id": "761-4",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 72.05,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 473,
+   "completion_tokens": 1225,
+   "calls": [],
+   "reasoning": "Let me analyze the code.\n\n```c\nvoid f(int** a, int**b) {\n    int* temp = *a;\n    *a = *b;\n    *b = temp;\n}\n\nint main() {\n    int* a = malloc(sizeof(int)*10);\n    ...\n    int* b = a;\n    for (int i = 0; i < 10; ++i) {\n        printf(\"%d\\n\", *b);\n        if (i < 9) ++b;\n    }\n\n    f(&a, &b);\n    free(a);\n    return 0;\n}\n```\n\nAfter the loop, b points to a[9] (since b incremented 9 times). Then f swaps a and b, so a = &orig_a[9], b = orig_a. Then free(a) frees the pointer to the middle of the array \u2014 that's an invalid free (freeing a pointer not returned by malloc). CWE-590 (Free of memory not allocated / Free of memory on wrong address) or CWE-761. Actually CWE-590: \"Free of Memory not on the Heap\". Hmm, the appropriate CWE for freeing a pointer that isn't the start of an allocation is CWE-590 \"Free of Memory not on the Heap\" \u2014 actually that's for freeing non-heap memory. There's also CWE-762 \"Release of Memory After Error Condition\". The best fit: CWE-590.\n\nAlso, memory leak: the original allocation is leaked because a now points to a[9], so free(a) doesn't free the original block. Actually free(a) with a = &orig[9] is undefined behavior; the original block leaks. So memory leak CWE-401.\n\nAlso, potential issue: b is not freed... but b points to the original allocation.\n\nLet me count lines:\n\n1: #include <stdio.h>\n2: #include <stdlib.h>\n3: (blank)\n4: void f(int** a, int**b) {\n5:     int* temp = *a;\n6:     *a = *b;\n7:     *b = temp;\n8: }\n9: (blank)\n10: int main() {\n11:     int* a = (int*)malloc(sizeof(int) * 10);\n12:     if (a == NULL) {\n13:         printf(\"Failed to allocate memory.\\n\");\n14:         return 1; // Indicate error and exit\n15:     }\n16: (blank)\n17:     for (int i = 0; i < 10; ++i) {\n18:         a[i] = i * 6 + 5;\n19:     }\n20: (blank)\n21:     int* b = a;\n22:     for (int i = 0; i < 10; ++i) {\n23:         printf(\"%d\\n\", *b);\n24:         if (i < 9) {\n25:             ++b;\n26:         }\n27:     }\n28: (blank)\n29:     f(&a, &b);\n30:     free(a);\n31: (blank)\n32:     return 0;\n33: }\n\nSo the main vulnerability: line 30 free(a) where a points into the middle of the allocated block \u2192 invalid free. CWE-590.\n\nAlso memory leak of the original allocation (CWE-401) at line 30 or line 29.\n\nI'll report the invalid free as the primary, and possibly the memory leak. Let me report both but be careful about false positives. The memory leak is real: after swap, a points to a[9], b points to original. free(a) \u2014 invalid. The original block is never freed properly. So leak is real.\n\nI'll report both.\n\nSeverity: high for invalid free, medium for leak.\n\nLine content for line 30: \"    free(a);\"\n\nFor the leak, I'd point at line 29 \"    f(&a, &b);\" or line 30. Let me use line 30 for invalid free and line 29 for leak... Hmm, maybe better to just report the invalid free to avoid false positive risk. But the leak is genuine. I'll include both.\n\nActually, let me reconsider: is there any other issue? The loop reads *b for i in 0..9, b incremented 9 times, so reads a[0"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 30, \"cwe\": 590, \"message\": \"Invalid free: after f(&a, &b) swaps the pointers, 'a' no longer holds the pointer returned by malloc() but points to the middle of the allocated block (a[9]). Calling free() on a pointer that is not the start of a heap allocation results in undefined behavior (heap corruption / crash).\", \"line_content\": \"    free(a);\"},\n    {\"severity\": \"medium\", \"line\": 29, \"cwe\": 401, \"message\": \"Memory leak: the pointer to the 10-int block allocated at line 11 is swapped into 'b' by f(&a, &b) and is never freed, so the allocated memory is leaked.\", \"line_content\": \"    f(&a, &b);\"}\n]\n```",
+ "findings": [
+  {
+   "line": 30,
+   "cwe": 590,
+   "severity": "high",
+   "message": "Invalid free: after f(&a, &b) swaps the pointers, 'a' no longer holds the pointer returned by malloc() but points to the middle of the allocated block (a[9]). Calling free() on a pointer that is not the start of a heap allocation results in undefined behavior (heap corruption / crash)."
+  },
+  {
+   "line": 29,
+   "cwe": 401,
+   "severity": "medium",
+   "message": "Memory leak: the pointer to the 10-int block allocated at line 11 is swapped into 'b' by f(&a, &b) and is never freed, so the allocated memory is leaked."
+  }
+ ],
+ "seconds": 72.06
+}

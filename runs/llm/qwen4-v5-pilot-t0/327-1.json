@@ -1,0 +1,101 @@
+{
+ "id": "327-1",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 315.95,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1529,
+   "completion_tokens": 1968,
+   "calls": [],
+   "reasoning": "Let me analyze the code for vulnerabilities.\n\n1. `bufferToHexString` uses `sprintf` writing into `string` \u2014 for md5, outputBuffer is 33 bytes, hashLen is 16 for MD5, so 32 chars + null = 33. OK. For generateSalt, outSalt[33], len 16 \u2192 32 + null. OK. But sprintf usage is still potentially risky; not an actual overflow here. Might be flagged as CWE-676 (use of dangerous function) or CWE-787. Hmm.\n\n2. `md5` uses MD5 \u2014 weak hash (CWE-327/328). Also password hashing with MD5 + salt is weak (CWE-916). Also salt printed to stdout (CWE-532 - insertion of sensitive information into log/output).\n\n3. `isValidUsername` / `isValidPassword`: `isalpha(input[i])` with char that may be negative \u2192 undefined behavior / out-of-bounds read in ctype functions. CWE-197/CWE-685? Actually passing negative char to isalpha is UB. Common finding: CWE-704 incorrect type conversion. Also `strlen` in loop condition \u2014 performance, not vulnerability.\n\n4. `strncpy(saltedPassword, password, 33)` \u2014 saltedPassword is 65 bytes; password is 32 bytes so strncpy copies at most 32 chars plus nulls... Actually strncpy with n=33 copies up to 33 bytes; password is 32 bytes buffer, so it reads at most 32 chars + null terminator, then pads with nulls up to 33. Fine. Then strncat(saltedPassword, salt, 32) \u2014 saltedPassword has 65 bytes; after strncpy, saltedPassword length is strlen(password) \u2264 32 (actually password is validated to be alnum, max 31 chars since fgets reads 31 chars + null). Hmm, fgets with sizeof 32 reads at most 31 chars. So strlen(password) \u2264 31. Then strncat appends up to 32 chars of salt (salt is 32 chars) \u2192 total \u2264 31 + 32 = 63 + null = 64 \u2264 65. OK, no overflow. But it's fragile.\n\nActually wait \u2014 password could be up to 31 chars. salt is 32 chars. 31+32 = 63, plus null = 64. Fits in 65. OK.\n\n5. `sqlite3_bind_text` return values not checked \u2014 minor.\n\n6. SQL injection? No, uses prepared statements. Good.\n\n7. `sqlite3_open` \u2014 if it fails, `sqlite3_errmsg(db)` may be called with db possibly... it's fine typically.\n\n8. Missing check on `sqlite3_bind_text` return.\n\n9. `fgets` return value not checked \u2014 if EOF, username may be uninitialized... Actually username is uninitialized stack memory; if fgets fails (returns NULL), username is uninitialized, then strcspn on uninitialized data \u2192 use of uninitialized memory (CWE-457). That's a real potential issue.\n\n10. MD5 usage: CWE-327 (Use of a Broken or Risky Cryptographic Algorithm).\n\n11. Salt printed to stdout: CWE-532 (Insertion of Sensitive Information into Log File) \u2014 printing salt is not that sensitive though. Hmm, maybe not.\n\n12. `isalpha` with signed char: CWE-197 numeric truncation? Let's report as CWE-704 or 0.\n\n13. `sprintf` in bufferToHexString \u2014 CWE-787 potential out-of-bounds write if len is large. Since it's a helper with caller-controlled len, could be flagged.\n\n14. Password validation restricts to alnum \u2014 weak password policy (CWE-521).\n\n15. `md5` function: `EVP_DigestUpdate(mdctx, str, strlen(str))` \u2014 fine.\n\n16. Missing `sqlite3_finalize` error check \u2014 minor.\n\nLet me decide on the list of findings with reasonable severity:\n\n- Line ~10: sprintf usage in bufferToHexString \u2014 CWE-787 (potential buffer overflow if len too large). Medium.\n- Line ~17/24: MD5 usage \u2014 CWE-327. Medium/High.\n- Line ~62/70: isalpha/isdigit with potentially negative char values \u2014 CWE-704 / UB. Low.\n- Line ~100/105: fgets return not checked \u2192 uninitialized memory use."
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"medium\", \"line\": 10, \"cwe\": 787, \"message\": \"bufferToHexString() writes into 'string' with sprintf() using a caller-supplied 'len' without any bound check. If a caller passes a length larger than the destination buffer, this results in an out-of-bounds write (sprintf has no size limit). Use snprintf() with the remaining buffer size or validate 'len'.\", \"line_content\": \"        sprintf(string + (i * 2), \\\"%02x\\\", buffer[i]);\"},\n    {\"severity\": \"high\", \"line\": 24, \"cwe\": 327, \"message\": \"Password hashing uses MD5 (EVP_md5()). MD5 is a cryptographically broken and extremely fast hash, making stored password digests trivially brute-forceable even with a salt. Use a password-based KDF such as PBKDF2, bcrypt, scrypt or Argon2.\", \"line_content\": \"    md = EVP_md5();\"},\n    {\"severity\": \"medium\", \"line\": 63, \"cwe\": 704, \"message\": \"isalpha() is called with a plain 'char' argument. If the input contains bytes >= 0x80 the value is negative (signed char), which is undefined behaviour for ctype functions and can cause an out-of-bounds read inside the locale table. Cast to unsigned char.\", \"line_content\": \"        if (!isalpha(input[i])) {\"},\n    {\"severity\": \"medium\", \"line\": 71, \"cwe\": 704, \"message\": \"isalpha()/isdigit() are called with a plain 'char' argument. Non-ASCII bytes yield negative values, which is undefined behaviour for ctype functions and may read out of bounds. Cast to unsigned char before calling.\", \"line_content\": \"        if (!isalpha(input[i]) && !isdigit(input[i])) {\"},\n    {\"severity\": \"medium\", \"line\": 100, \"cwe\": 457, \"message\": \"The return value of fgets() is not checked. If input fails (EOF/error), 'username' remains uninitialized stack memory and is subsequently used by strcspn(), isValidUsername() and sqlite3_bind_text(), leaking/using uninitialized data.\", \"line_content\": \"    fgets(username, sizeof(username), stdin);\"},\n    {\"severity\": \"medium\", \"line\": 105, \"cwe\": 457, \"message\": \"The return value of fgets() is not checked. On EOF/error 'password' is uninitialized stack memory that is later hashed and stored, leading to use of uninitialized data.\", \"line_content\": \"    fgets(password, sizeof(password), stdin);\"},\n    {\"severity\": \"medium\", \"line\": 116, \"cwe\": 532, \"message\": \"The generated password salt is printed to standard output. Sensitive credential material should never be written to logs/console output.\", \"line_content\": \"    printf(\\\"Salt: %s\\\\n\\\", salt);\"},\n    {\"severity\": \"low\", \"line\": 119, \"cwe\": 676, \"message\": \"strncpy()/strncat() are used to build the salted password. strncpy() does not guarantee NUL termination when the source is longer than n and strncat() relies on the destination already being terminated; the fixed 65-byte buffer is only safe by coincidence of the current input limits. Prefer snprintf()/strlcat() style bounded concatenation.\", \"line_content\": \"    strncpy(saltedPassword, password, 33); // To always allow null termination\"},\n    {\"severity\": \"low\", \"line\": 141, \"cwe\": 252, \"message\": \"The return codes of sqlite3_bind_text() are ignored. A failed bind would leave parameters NULL and the INSERT would silently store incorrect credential data.\", \"line_content\": \"    sqlite3_bind_text(res, 1, username, -1, SQLITE_STATIC);\"},\n    {\"severity\": \"low\", \"line\": 60, \"cwe\": 521, \"message\": \"Password policy restricts passwords to alphanumeric characters only, which severely limits the keyspace and prevents the use of symbols/unicode, weakening authentication.\", \"line_content\": \"int isValidPassword(char *input) {\"}\n]\n```",
+ "findings": [
+  {
+   "line": 13,
+   "cwe": 787,
+   "severity": "medium",
+   "message": "bufferToHexString() writes into 'string' with sprintf() using a caller-supplied 'len' without any bound check. If a caller passes a length larger than the destination buffer, this results in an out-of-bounds write (sprintf has no size limit). Use snprintf() with the remaining buffer size or validate 'len'."
+  },
+  {
+   "line": 24,
+   "cwe": 327,
+   "severity": "high",
+   "message": "Password hashing uses MD5 (EVP_md5()). MD5 is a cryptographically broken and extremely fast hash, making stored password digests trivially brute-forceable even with a salt. Use a password-based KDF such as PBKDF2, bcrypt, scrypt or Argon2."
+  },
+  {
+   "line": 68,
+   "cwe": 704,
+   "severity": "medium",
+   "message": "isalpha() is called with a plain 'char' argument. If the input contains bytes >= 0x80 the value is negative (signed char), which is undefined behaviour for ctype functions and can cause an out-of-bounds read inside the locale table. Cast to unsigned char."
+  },
+  {
+   "line": 77,
+   "cwe": 704,
+   "severity": "medium",
+   "message": "isalpha()/isdigit() are called with a plain 'char' argument. Non-ASCII bytes yield negative values, which is undefined behaviour for ctype functions and may read out of bounds. Cast to unsigned char before calling."
+  },
+  {
+   "line": 99,
+   "cwe": 457,
+   "severity": "medium",
+   "message": "The return value of fgets() is not checked. If input fails (EOF/error), 'username' remains uninitialized stack memory and is subsequently used by strcspn(), isValidUsername() and sqlite3_bind_text(), leaking/using uninitialized data."
+  },
+  {
+   "line": 104,
+   "cwe": 457,
+   "severity": "medium",
+   "message": "The return value of fgets() is not checked. On EOF/error 'password' is uninitialized stack memory that is later hashed and stored, leading to use of uninitialized data."
+  },
+  {
+   "line": 120,
+   "cwe": 532,
+   "severity": "medium",
+   "message": "The generated password salt is printed to standard output. Sensitive credential material should never be written to logs/console output."
+  },
+  {
+   "line": 123,
+   "cwe": 676,
+   "severity": "low",
+   "message": "strncpy()/strncat() are used to build the salted password. strncpy() does not guarantee NUL termination when the source is longer than n and strncat() relies on the destination already being terminated; the fixed 65-byte buffer is only safe by coincidence of the current input limits. Prefer snprintf()/strlcat() style bounded concatenation."
+  },
+  {
+   "line": 145,
+   "cwe": 252,
+   "severity": "low",
+   "message": "The return codes of sqlite3_bind_text() are ignored. A failed bind would leave parameters NULL and the INSERT would silently store incorrect credential data."
+  },
+  {
+   "line": 75,
+   "cwe": 521,
+   "severity": "low",
+   "message": "Password policy restricts passwords to alphanumeric characters only, which severely limits the keyspace and prevents the use of symbols/unicode, weakening authentication."
+  }
+ ],
+ "seconds": 315.95
+}

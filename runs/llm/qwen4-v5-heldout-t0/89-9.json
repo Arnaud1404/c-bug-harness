@@ -1,0 +1,71 @@
+{
+ "id": "89-9",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 86.19,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 1262,
+   "completion_tokens": 1507,
+   "calls": [],
+   "reasoning": "Let me analyze the code for vulnerabilities.\n\n1. `sprintf(query, fmtString, param_escaped)` \u2014 query is allocated as `esclen + fmtlen + 1`. fmtString is \"SELECT * FROM users WHERE firstname LIKE '%s'\" \u2014 length fmtlen. The result length = fmtlen - 2 (for %s) + esclen + 1 (null). So esclen + fmtlen + 1 is enough. Actually that's fine. Hmm, but wait \u2014 mysql_real_escape_string escapes quotes, so no overflow. Actually the buffer size is adequate. But sprintf is still flagged sometimes. Let's think: fmtlen = strlen(fmtString) = let's count: \"SELECT * FROM users WHERE firstname LIKE '%s'\" \u2014 that's 45 chars. Result = 45 - 2 + esclen + 1 = esclen + 44 <= esclen + fmtlen + 1. OK, no overflow.\n\n2. `res = mysql_use_result(conn);` \u2014 no NULL check. If it returns NULL, `mysql_fetch_row(res)` would crash. That's a potential NULL pointer dereference. Also `res` is not checked. This is a real issue (CWE-476).\n\n3. `row[1]`, `row[2]` \u2014 accessing without checking number of fields. Potential NULL deref if row has fewer columns. Hmm, `SELECT *` from users, so probably fine. But could be flagged.\n\n4. `strtok(password, \"\\n\")` \u2014 strtok removes newlines but not carriage return. Not a vulnerability per se.\n\n5. `getpass_r`: `ret = fgets(password, sizeof(password), stdin);` then `strtok(password, \"\\n\")` \u2014 if ret is non-NULL, password is non-empty. Fine.\n\n6. `my_memset_s(password, 0, strlen(password))` \u2014 after freeing? No, before free. Fine. Actually it uses strlen(password) rather than the full length, leaving part of the password in memory. Minor.\n\n7. SQL injection: the parameter is escaped with mysql_real_escape_string, so it's escaped. But it's inside LIKE '%s' \u2014 the escaping doesn't escape % and _ wildcards, but that's not SQL injection. Hmm. Actually, mysql_real_escape_string is generally safe. But some tools flag it. Actually wait \u2014 there's a subtle issue: `mysql_real_escape_string` requires a valid connection. It is valid.\n\nHmm, but is there a real SQL injection? The escaping is applied. So no.\n\n8. `printf(\"%s %s\\n\", row[1], row[2])` \u2014 if row[1] or row[2] is NULL, printf with %s and NULL is UB (glibc prints \"(null)\"). Minor.\n\n9. Memory leak: `res` from previous iteration is freed. OK.\n\n10. `mysql_free_result(res)` when res is NULL \u2014 that's fine, mysql_free_result handles NULL? Actually mysql_free_result(NULL) is safe in libmysqlclient.\n\n11. In getpass_r, if tcsetattr fails the second time, password is cleared but ret is not freed... actually ret points into password buffer, so returning NULL is fine.\n\n12. `strdup(password)` \u2014 no NULL check on strdup return. Minor.\n\n13. Potential issue: `param_escaped` used in the size check `arglen > (SIZE_MAX / sizeof *param_escaped - 1) / 2` before param_escaped is assigned \u2014 that's fine since sizeof is compile-time.\n\n14. `fmtlen` check: `esclen > SIZE_MAX / sizeof *query - fmtlen` \u2014 fine.\n\n15. Missing check on `mysql_use_result` return \u2014 main vulnerability.\n\n16. Also, `row` fields: `mysql_fetch_row` returns row with num_fields; accessing row[1] and row[2] without checking mysql_num_fields(res) >= 3 could be out-of-bounds read. Since SELECT * FROM users, if the table has fewer than 3 columns, out-of-bounds read. That's a legit finding (CWE-125).\n\n17. `getpass_r` \u2014 the password buffer of 64 bytes; fgets limits. Fine.\n\n18. Another: `my_memset_s` uses volatile pointer to prevent optimization \u2014 fine.\n\n19. `fprintf(stderr, \"%s\", prompt)` \u2014 fine.\n\n20. Potential: `strtok` modifies password; ret points to password; strdup copies. Fine.\n\n21. Hmm, one more: in getpass_r, if fgets fails (ret == NULL), the terminal settings are restored, but... fine.\n\n22. `mysql_init(NULL)` return checked.\n\n23. What about"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"high\", \"line\": 145, \"cwe\": 476, \"message\": \"The return value of mysql_use_result() is not checked for NULL. If the query fails or the connection is lost, mysql_use_result() returns NULL and the subsequent mysql_fetch_row(res) call dereferences a NULL pointer, causing a crash (denial of service).\", \"line_content\": \"        res = mysql_use_result(conn);\"},\n    {\"severity\": \"medium\", \"line\": 148, \"cwe\": 125, \"message\": \"row[1] and row[2] are accessed without verifying that the result set actually contains at least 3 columns (mysql_num_fields(res)). If the 'users' table has fewer columns, this reads out of bounds of the MYSQL_ROW array.\", \"line_content\": \"            printf(\\\"%s %s\\\\n\\\", row[1], row[2]);\"},\n    {\"severity\": \"medium\", \"line\": 148, \"cwe\": 476, \"message\": \"row[1] and row[2] may be NULL (SQL NULL values). Passing a NULL pointer to printf() with the %s conversion is undefined behaviour and can crash the program.\", \"line_content\": \"            printf(\\\"%s %s\\\\n\\\", row[1], row[2]);\"},\n    {\"severity\": \"low\", \"line\": 48, \"cwe\": 476, \"message\": \"The return value of strdup() is not checked for NULL. On allocation failure strdup() returns NULL and the caller (main) will later pass a NULL password to mysql_real_connect()/strlen(), leading to a NULL pointer dereference.\", \"line_content\": \"        ret = strdup(password);\"},\n    {\"severity\": \"low\", \"line\": 105, \"cwe\": 226, \"message\": \"The password is wiped using strlen(password), which only clears the bytes up to the NUL terminator; the remaining bytes of the heap buffer (including the trailing newline and any leftover secret data) are never zeroized before free().\", \"line_content\": \"    my_memset_s(password, 0, strlen(password));\"}\n]\n```",
+ "findings": [
+  {
+   "line": 148,
+   "cwe": 476,
+   "severity": "high",
+   "message": "The return value of mysql_use_result() is not checked for NULL. If the query fails or the connection is lost, mysql_use_result() returns NULL and the subsequent mysql_fetch_row(res) call dereferences a NULL pointer, causing a crash (denial of service)."
+  },
+  {
+   "line": 151,
+   "cwe": 125,
+   "severity": "medium",
+   "message": "row[1] and row[2] are accessed without verifying that the result set actually contains at least 3 columns (mysql_num_fields(res)). If the 'users' table has fewer columns, this reads out of bounds of the MYSQL_ROW array."
+  },
+  {
+   "line": 151,
+   "cwe": 476,
+   "severity": "medium",
+   "message": "row[1] and row[2] may be NULL (SQL NULL values). Passing a NULL pointer to printf() with the %s conversion is undefined behaviour and can crash the program."
+  },
+  {
+   "line": 52,
+   "cwe": 476,
+   "severity": "low",
+   "message": "The return value of strdup() is not checked for NULL. On allocation failure strdup() returns NULL and the caller (main) will later pass a NULL password to mysql_real_connect()/strlen(), leading to a NULL pointer dereference."
+  },
+  {
+   "line": 97,
+   "cwe": 226,
+   "severity": "low",
+   "message": "The password is wiped using strlen(password), which only clears the bytes up to the NUL terminator; the remaining bytes of the heap buffer (including the trailing newline and any leftover secret data) are never zeroized before free()."
+  }
+ ],
+ "seconds": 86.2
+}

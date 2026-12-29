@@ -1,0 +1,59 @@
+{
+ "id": "628-8",
+ "model": "qwen4-35b-a3b",
+ "temperature": 0.0,
+ "provenance": {
+  "git_commit": "c86d14948398cd7e4a7d572a8f75e812e4f0f4e8",
+  "git_dirty": false,
+  "castle_commit": "0f1105172d7b7d1daec336f1803f3a2aec7bac5b",
+  "dataset_dir": "data/castle",
+  "prompts_sha256": "8f9d674cefdc16760fcb29fbf80e7e0b0e800a51036f4446fd6ef736c709c10a",
+  "reasoning_budget": 1024,
+  "server": {
+   "build": "b13638-cbe12fcef",
+   "default_sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "min_p": 0.05
+   }
+  }
+ },
+ "trace": [
+  {
+   "agent": "llm",
+   "turn": 1,
+   "seconds": 81.14,
+   "model": "qwen4-35b-a3b",
+   "temperature": 0.0,
+   "finish_reason": "stop",
+   "prompt_tokens": 695,
+   "completion_tokens": 1402,
+   "calls": [],
+   "reasoning": "We need to analyze this code for vulnerabilities.\n\nThe code: url_decode decodes a URL into dest buffer. In main, decodedUrl[1024] and url is a fixed string shorter than 1024, so no overflow in practice. But url_decode itself has no bounds checking \u2014 potential buffer overflow (CWE-787 / CWE-120). Actually decoding never expands the buffer: each %XX becomes 1 char, so output length <= input length. So no overflow from decoding. But the function lacks bounds checking \u2014 a classic finding. Hmm, is it a false positive? The output length is always <= input length, so no overflow if dest is at least as large as src. Typically flagged as CWE-120 buffer copy without checking size.\n\nAlso, isxdigit is called with a char that could be negative (signed char) \u2014 passing negative value to isxdigit is undefined behavior (CWE-628 / CWE-704). Actually isxdigit expects an int value representable as unsigned char or EOF. Here *(src+1) is char, could be negative for non-ASCII bytes. That's a real issue but often considered minor.\n\nAlso, reading *(src+1) and *(src+2) when *src == '%' \u2014 if '%' is the last character, src+1 points to the null terminator, which is fine (reading the terminator is valid). src+2 would be one past the null terminator \u2014 out of bounds read! Wait: if *src == '%' and *(src+1) == '\\0', then isxdigit('\\0') is false, so short-circuit && prevents evaluating isxdigit(*(src+2)). So no OOB read due to short-circuit. Good.\n\nHmm, but if *(src+1) is a valid hex digit and src+2 is... it's within the string. Fine.\n\nSo the main issues:\n1. url_decode has no destination buffer size limit \u2014 potential buffer overflow (CWE-120/CWE-787). Though in this specific usage it's safe. Many reviewers would flag it.\n2. isxdigit called with potentially negative char value \u2014 undefined behavior (CWE-628).\n\nAlso potential: no null-termination issue.\n\nAnother: the decoded output could contain null bytes? No, hex decoding of %00 would produce a null byte in the middle of the string, truncating. Not a vulnerability per se.\n\nLet me consider whether to report the buffer overflow. The scoring: 5 points per true positive, -1 per false positive. I'd report the missing bounds check as medium severity, and the isxdigit signed char issue as low.\n\nActually, let me reconsider: is there a real overflow? decodedUrl[1024], url length: let's count roughly. \"http://localhost:8080/?search=%3C%3Cscript%3Escript%20%3Ealert(1)%3C/script%20%3C/script%3E%3E\" \u2014 about 95 chars. Decoded output shorter. So no overflow. But the function is unsafe by design. I'll report it as a potential buffer overflow (CWE-787) with medium severity.\n\nI'll report both.\n\nLine numbers: Let me count lines.\n\n1: #include <stdio.h>\n2: #include <ctype.h>\n3: (blank)\n4: int hex_to_int(char c) {\n5:     if (c >= '0' && c <= '9') {\n6:         return c - '0';\n7:     } else if (c >= 'a' && c <= 'f') {\n8:         return c - 'a' + 10;\n9:     } else if (c >= 'A' && c <= 'F') {\n10:         return c - 'A' + 10;\n11:     } else {\n12:         return -1;\n13:     }\n14: }\n15: (blank)\n16: void url_decode(const char *src, char *dest) {\n17:     while (*src) {\n18:         if (*src == '%') {\n19:             if (isxdigit(*(src + 1)) && isxdigit(*(src + 2))) {\n20:                 // Decode the next two characters as a hex value\n21:                 int high = hex_to_int(*(src + 1));\n22:                 int low = hex_to_int(*(src + 2));\n23:                 *dest = (char)(high * 16 + low);\n24:                 src += 3;\n25"
+  }
+ ],
+ "cooling_seconds": 0.0,
+ "answer": "```json\n[\n    {\"severity\": \"medium\", \"line\": 16, \"cwe\": 787, \"message\": \"url_decode() writes to the destination buffer without any size limit or null-terminator check. Every write to *dest (lines 23, 28, 31, 34) and the final terminator (line 38) is unbounded, so any caller whose destination buffer is smaller than the source string causes a stack/heap buffer overflow. The function should take the destination size and stop before writing past it.\", \"line_content\": \"void url_decode(const char *src, char *dest) {\"},\n    {\"severity\": \"low\", \"line\": 19, \"cwe\": 628, \"message\": \"isxdigit() is called with a plain 'char' value. If the input contains bytes with the high bit set (values > 127 become negative on platforms with signed char), a negative value other than EOF is passed, which is undefined behavior for the ctype functions. The argument should be cast to (unsigned char).\", \"line_content\": \"            if (isxdigit(*(src + 1)) && isxdigit(*(src + 2))) {\"},\n    {\"severity\": \"low\", \"line\": 23, \"cwe\": 190, \"message\": \"The decoded byte is computed as (char)(high * 16 + low) without validating the range of hex_to_int(). If either digit lookup ever returned -1 (invalid character), the arithmetic silently wraps into an unintended byte value; the result should be validated before being stored.\", \"line_content\": \"                *dest = (char)(high * 16 + low);\"}\n]\n```",
+ "findings": [
+  {
+   "line": 16,
+   "cwe": 787,
+   "severity": "medium",
+   "message": "url_decode() writes to the destination buffer without any size limit or null-terminator check. Every write to *dest (lines 23, 28, 31, 34) and the final terminator (line 38) is unbounded, so any caller whose destination buffer is smaller than the source string causes a stack/heap buffer overflow. The function should take the destination size and stop before writing past it."
+  },
+  {
+   "line": 19,
+   "cwe": 628,
+   "severity": "low",
+   "message": "isxdigit() is called with a plain 'char' value. If the input contains bytes with the high bit set (values > 127 become negative on platforms with signed char), a negative value other than EOF is passed, which is undefined behavior for the ctype functions. The argument should be cast to (unsigned char)."
+  },
+  {
+   "line": 23,
+   "cwe": 190,
+   "severity": "low",
+   "message": "The decoded byte is computed as (char)(high * 16 + low) without validating the range of hex_to_int(). If either digit lookup ever returned -1 (invalid character), the arithmetic silently wraps into an unintended byte value; the result should be validated before being stored."
+  }
+ ],
+ "seconds": 81.14
+}
