@@ -176,3 +176,39 @@ Written before any Qwen4 call in these conditions. It is exploratory: the result
 - **Reporting**: nothing is scored before the last record. A condition without its 225 records is reported as not run. Unreadable answers count as no finding, and their number is given.
 - **Limits known in advance**: the prompts were tuned with Gemma. Qwen4 changes the model and its size together. CASTLE is public since March 2025, so Qwen4 may have seen it. One pass does not measure the variation between runs.
 - **Quiet run**: the processor and the GPU are capped and the server is frozen when it warms up, so seconds are not compared. A slow processor could cut off a tested program after its 10 s. The number of tool runs that time out is printed for C and Cq.
+
+### Result, written after the run
+
+| Condition | CWEs | TP | FP | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|
+| Aq | all | 124 | 234 | 0.35 | 0.92 | 0.50 |
+| Cq after triage | all | 110 | 91 | 0.55 | 0.81 | 0.65 |
+| Cq after verifier | all | 110 | 88 | 0.56 | 0.81 | 0.66 |
+| Cq | all | 109 | 71 | 0.61 | 0.81 | 0.69 |
+| Aq | sanitizer-observable | 64 | 67 | 0.49 | 0.98 | 0.65 |
+| Cq after triage | sanitizer-observable | 64 | 17 | 0.79 | 0.98 | 0.88 |
+| Cq after verifier | sanitizer-observable | 64 | 16 | 0.80 | 0.98 | 0.88 |
+| Cq | sanitizer-observable | 64 | 14 | 0.82 | 0.98 | 0.90 |
+| Aq | others | 60 | 167 | 0.26 | 0.86 | 0.40 |
+| Cq | others | 45 | 57 | 0.44 | 0.64 | 0.52 |
+
+Gaps with 95% intervals (bootstrap over the CWEs, 10,000 draws, seed 0). Gained and lost count the bugs found by one side only.
+
+| Gap | CWEs | Precision | F1 | Gained | Lost | McNemar p |
+|---|---|---|---|---|---|---|
+| Cq minus Aq | sanitizer-observable | +0.33 (+0.19 to +0.48) | +0.24 (+0.14 to +0.35) | 0 | 0 | 1.000 |
+| Cq minus Aq | all | +0.26 (+0.15 to +0.39) | +0.19 (+0.08 to +0.30) | 3 | 18 | 0.001 |
+| Cq minus Aq | others | +0.18 (+0.04 to +0.36) | +0.12 (-0.03 to +0.29) | 3 | 18 | 0.001 |
+| Aq minus A | sanitizer-observable | -0.04 (-0.14 to +0.07) | +0.07 (-0.05 to +0.20) | 21 | 0 | < 0.001 |
+| Aq minus A | all | -0.17 (-0.25 to -0.09) | -0.06 (-0.15 to +0.04) | 43 | 2 | < 0.001 |
+| Cq minus C | sanitizer-observable | -0.04 (-0.12 to +0.07) | +0.15 (+0.05 to +0.26) | 21 | 0 | < 0.001 |
+| Cq minus C | all | -0.16 (-0.26 to -0.04) | +0.14 (+0.03 to +0.25) | 51 | 1 | < 0.001 |
+| Cq minus F | sanitizer-observable | -0.08 (-0.18 to +0.02) | +0.13 (+0.06 to +0.22) | 21 | 0 | < 0.001 |
+| Cq minus F | all | -0.29 (-0.41 to -0.15) | +0.06 (-0.03 to +0.16) | 44 | 1 | < 0.001 |
+
+- **Course of the run**: from 28 December 01:30 to 29 December 12:43, stopped and resumed several times (planned stop times, pauses, and one crash of the model server at 16:12 on 28 December, GPU out of memory, with 398 of 500 records done). Written records were kept, and a program in progress was run again from the start. The processor and GPU speed changed during the run. During the pilot one request timed out and that program was run again. One start stopped after the pilot because of a wrong path in the check script, not because of an answer. The check then passed. All 500 records carry the commit of `protocol-v5-freeze`, the same prompts and the same server build. Nothing was scored before the last record.
+- **Checks**: the 25-program pilot had no unreadable answer. The 225 programs had no unreadable answer and no invalid call in either condition. The 10 s limit cut 18 tool runs on 8 programs for Cq, and 11 runs on 9 programs for C.
+- **Where the bugs are lost** (all CWEs, Cq): of the 26 missed, triage loses 25, the verifier 0 and the checker 1.
+- **Cost**: generated tokens per program are 1,009 for Aq and 2,596 for Cq, and calls per program 1.0 and 5.6. Tokens read and generated per bug found are 2,826 and 22,716, so 8 times more. Durations are not compared.
+- **Reading**: the harness also makes a larger model more precise, by about the same amount on the sanitizer-observable CWEs as with Gemma (+0.33 against +0.34), with no bug lost there. Unlike with Gemma, F1 on all CWEs also goes up. 0.69 is the highest F1 of a local model on the 225 programs. The cloud filter has 0.68 on the same programs, and no test compares them. Most of the gain already comes at triage (one call with the analyser warnings), and no interval was computed for the later steps.
+- **Limits**: the prompts were tuned with Gemma. Qwen4 changes the model and its size together. CASTLE is public since March 2025, so Qwen4 may have seen it. One pass, and the false positives were not read. The 71 false positives of Cq are 4 times those of C. No vote and no single agent ran with Qwen4, so nothing shows that the gain comes from the separate roles.

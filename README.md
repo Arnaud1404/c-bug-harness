@@ -37,7 +37,7 @@ The verifier's tools run in a container with no network, no capabilities, 2 GB o
 ## What is measured
 
 - **Test set**: CASTLE, a public benchmark of 250 small C programs. 150 have a known bug on a known line, and 100 have no bug.
-- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (`UD-IQ4_XS`), only replays the decisions of the checker.
+- **Models**: Gemma 4 E4B (4-bit `Q4_0`, 4.59 GB) runs locally through llama.cpp on an 8 GB laptop GPU, pinned by SHA-256 in `models.lock`. Qwen3.5 9B was dropped after the 25-program calibration (slow, with invalid calls, measurements not archived). A second model, Qwen4 35B-A3B (`UD-IQ4_XS`), replays the decisions of the checker, and runs alone and in every role of the harness in a later addition.
 - **Model alone**: the model reads the code with CASTLE's own prompt and lists the bugs it sees.
 - **Model plus warnings (`llm-warnings`)**: single-call control giving the model the same CASTLE prompt plus anonymized, severity-filtered static analyser findings, without the agent loop or sandbox.
 - **Model plus harness**: the analysers run first, then four agents work in turn.
@@ -69,11 +69,14 @@ On the 225 programs kept out of the pilot, one pass at temperature 0, except the
 | Single agent, same tools and rules (`solo`) | 85 | 80 | 0.52 | 0.63 | 0.57 | 21,610 |
 | Vote over three passes of model plus warnings (`vote`) | 74 | 45 | 0.62 | 0.55 | 0.58 | 17,759 |
 | Harness with Qwen4 as checker (`checker-replay`) | 66 | 8 | 0.89 | 0.49 | 0.63 | 22,216 |
+| Qwen4 alone | 124 | 234 | 0.35 | 0.92 | 0.50 | 2,826 |
+| Harness with Qwen4 in every role | 109 | 71 | 0.61 | 0.81 | 0.69 | 22,716 |
 
 - Separate roles make the harness more precise than one agent (+0.25, interval +0.15 to +0.34), but it finds fewer bugs, and the F1 gap stays open (-0.01, interval -0.11 to +0.08).
 - Triage brings most of the primary gain. With Gemma as checker, 17 of the 31 bugs it drops were real.
 - On the sanitizer-observable CWEs, the vote reaches 0.83 precision and 0.68 recall without tools or roles. The gap with the harness is open (+0.03, interval -0.06 to +0.13), so the primary gain cannot be credited to the harness itself.
 - On all CWEs, the harness is more precise than the vote (+0.14, interval +0.04 to +0.25) but finds fewer bugs (59 against 74), and the F1 gap is open.
+- With Qwen4 35B-A3B in every role, the harness raises precision on the sanitizer-observable CWEs from 0.49 to 0.82 (+0.33, interval +0.19 to +0.48) with the same 64 bugs, and F1 on all CWEs from 0.50 to 0.69. This run was added after the other results were known, so the primary result does not change.
 
 ## Safety
 
@@ -135,6 +138,7 @@ python scripts/check_proposal.py  # the report cites only tracked files and the 
 - Pilot completed on 25 programs (1 per CWE) with Gemma 4 E4B on `protocol-v3-freeze` (`254a445`): analysers, `llm`, `llm-warnings`, `harness` (1 invalid answer), mutated `llm`, and 3 `llm` passes at default sampling. The agents, prompts and turn limits are those of `protocol-v2-freeze` (`e93b013`), whose records are kept. Qwen3.5 9B was dropped after a first calibration (v1).
 - The 225 held-out programs ran on `protocol-v4-freeze` (`0435e28`): analysers, `llm`, `llm-warnings`, `harness`, `solo`, `checker-replay` and `sanitizer-rule`, one pass each. The three passes of `vote` ran last, after the other results were known, on `36e1196`, with the code and prompts of the freeze.
 - The analysis of the 225 held-out programs was fixed before their model runs, in `docs/analysis-plan.md`, with its deviations at the end.
+- Qwen4 alone and the harness with Qwen4 in every role ran on the 25 pilot and 225 held-out programs on `protocol-v5-freeze` (`c86d149`), one pass each. Results at the end of `docs/analysis-plan.md`.
 - Scoring fixes two bugs from the original `CASTLE-Source` notebook: commit `a76fcfb` fixed the Top-25 bonus so it applies only to found programs, and `harness/castle.py` also guards `validate_findings` so findings on clean programs never score `tp=1`. CASTLE scores here are therefore not directly comparable to the original notebook.
 - The harness without its checker (`no-checker`) ran on 260 Juliet programs on `protocol-v5-freeze` (`c86d149`). Its F1 gap with the full harness includes 0 (+0.030, -0.035 to +0.120), so the test does not settle whether the checker is worth keeping. With Qwen4 as checker on the same records, an exploratory replay, the F1 gaps with Gemma as checker (+0.048, -0.013 to +0.127) and with no checker (+0.018, -0.043 to +0.068) include 0 too. Results in `docs/no-checker-plan.md`. The records are not published yet, and the blind reading of its false positives is not done.
-- 250 small single-file programs do not give a detection rate on real code, and the results hold only for the tested model at this quantisation.
+- 250 small single-file programs do not give a detection rate on real code. The main results hold for Gemma 4 E4B at this quantisation, and those of Qwen4 rest on one pass of a model that may have seen CASTLE.
